@@ -384,7 +384,6 @@ function HomeRouteContent() {
     if (!conn) return
     const directory = resolveHomeDraftDirectory(conn, layout, global, sync().data.path.home)
     if (!directory) return
-    registerHomeWorkspace(layout, global, conn, directory)
 
     startTransition(() => {
       tabs.newDraft({ server: ServerConnection.key(conn), directory }, search.prompt)

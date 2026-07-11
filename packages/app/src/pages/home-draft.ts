@@ -17,23 +17,12 @@ export function findMatchingHomeDraft(tabs: Tab[], server: ServerConnection.Key,
 }
 
 export function resolveHomeDraftDirectory(
-  conn: ServerConn.Any,
-  layout: ReturnType<typeof useLayout>,
-  global: ReturnType<typeof useGlobal>,
+  _conn: ServerConn.Any,
+  _layout: ReturnType<typeof useLayout>,
+  _global: ReturnType<typeof useGlobal>,
   homedir?: string,
 ) {
-  const key = ServerConnection.key(conn)
-  const selection = layout.home.selection()
-  if (selection.server === key && selection.directory) return selection.directory
-
-  const ctx = global.ensureServerCtx(conn)
-  const last = ctx.projects.last()
-  if (last) return last
-
-  const first = ctx.projects.list()[0]
-  if (first) return first.worktree
-
-  return homedir ?? layout.projects.list()[0]?.worktree ?? ""
+  return homedir ?? ""
 }
 
 export function registerHomeWorkspace(

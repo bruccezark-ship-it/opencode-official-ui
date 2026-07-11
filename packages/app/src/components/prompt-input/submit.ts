@@ -2,7 +2,7 @@ import type { Message, Session } from "@opencode-ai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { base64Encode } from "@opencode-ai/core/util/encode"
 import { Binary } from "@opencode-ai/core/util/binary"
-import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
+import { useNavigate, useLocation, useParams, useSearchParams } from "@solidjs/router"
 import { batch, type Accessor } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -13,6 +13,11 @@ import { usePermission } from "@/context/permission"
 import { type ContextItem, type ImageAttachmentPart, type Prompt, type usePrompt } from "@/context/prompt"
 import { useSDK, type DirectorySDK } from "@/context/sdk"
 import { useSync, type DirectorySync } from "@/context/sync"
+import { useServerSDK } from "@/context/server-sdk"
+import { useGlobal } from "@/context/global"
+import { useServer } from "@/context/server"
+import { createHomeProjectDirectory, isHomeRoute, resolveHomeTemplateProjectID } from "@/pages/home-project-create"
+import { registerHomeWorkspace } from "@/pages/home-draft"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts } from "./build-request-parts"
@@ -196,9 +201,13 @@ type PromptSubmitInput = {
 
 export function createPromptSubmit(input: PromptSubmitInput) {
   const navigate = useNavigate()
+  const location = useLocation()
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
+  const serverSDK = useServerSDK()
+  const global = useGlobal()
+  const server = useServer()
   const local = useLocal()
   const permission = usePermission()
   const prompt = input.prompt
@@ -313,8 +322,50 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     input.addToHistory(currentPrompt, mode)
     input.resetHistoryNavigation()
 
-    const projectDirectory = sdk().directory
+    let projectDirectory = sdk().directory
     const isNewSession = !params.id
+    const homedir = serverSync().data.path.home
+    const draftID = search.draftId
+    const fromHome = !!(draftID && isHomeRoute(location.pathname) && homedir)
+
+    if (isNewSession && fromHome) {
+      const conn = server.current
+      if (!conn) {
+        showToast({
+          title: language.t("prompt.toast.projectCreateFailed.title"),
+          description: language.t("common.requestFailed"),
+        })
+        return
+      }
+
+      const ctx = global.ensureServerCtx(conn)
+      const created = await createHomeProjectDirectory({
+        client: serverSDK().client,
+        homedir,
+        promptText: text,
+        projects: ctx.projects.list(),
+        serverProjects: serverSync().data.project,
+        templateProjectID: resolveHomeTemplateProjectID(
+          ctx.projects.list(),
+          homedir,
+          serverSync().data.project,
+        ),
+      })
+
+      if (!created) {
+        showToast({
+          title: language.t("prompt.toast.projectCreateFailed.title"),
+          description: language.t("prompt.toast.projectCreateFailed.description"),
+        })
+        return
+      }
+
+      projectDirectory = created
+      registerHomeWorkspace(layout, global, conn, created)
+      tabs.updateDraft(draftID, { directory: created })
+      serverSync().child(created, { bootstrap: true })
+    }
+
     const shouldAutoAccept = isNewSession && input.autoAccept()
     const worktreeSelection = input.newSessionWorktree?.() || "main"
 
@@ -349,7 +400,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         sessionDirectory = worktreeSelection
       }
 
-      if (sessionDirectory !== projectDirectory) {
+      if (sessionDirectory !== sdk().directory) {
         client = sdk().createClient({
           directory: sessionDirectory,
           throwOnError: true,
@@ -568,7 +619,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     void sendFollowupDraft({
       client,
-      sync: sync(),
+      sync:
+        sessionDirectory === sdk().directory
+          ? sync()
+          : serverSync().ensureDirSyncContext(sessionDirectory),
       serverSync: serverSync(),
       draft,
       messageID,
