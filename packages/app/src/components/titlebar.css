@@ -2,6 +2,36 @@
   user-select: none;
 }
 
+[data-slot="titlebar-home-logo"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--v2-text-text-base, var(--text-strong));
+  outline: none;
+  transition: background-color 120ms ease;
+}
+
+[data-slot="titlebar-home-logo"]:hover {
+  background-color: var(--v2-overlay-simple-overlay-hover, var(--surface-overlay-hover));
+}
+
+[data-slot="titlebar-home-logo"]:focus-visible {
+  background-color: var(--v2-overlay-simple-overlay-hover, var(--surface-overlay-hover));
+}
+
+[data-slot="titlebar-home-logo-text"] {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 [data-slot="titlebar-tab-item"] a {
   outline: none;
 }

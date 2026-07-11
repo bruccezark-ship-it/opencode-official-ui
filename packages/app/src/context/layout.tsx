@@ -82,7 +82,7 @@ export type ReviewDiffStyle = "unified" | "split"
 export type ReviewPanelSource = "context-button" | "other"
 
 export type LayoutRoute =
-  | { type: "home" }
+  | { type: "home"; draftID?: string }
   | { type: "draft"; draftID: string; server?: ServerConnection.Key }
   | { type: "dir-new-sesssion"; dir: string; dirBase64: string; server?: ServerConnection.Key }
   | { type: "session"; sessionId: string; server?: ServerConnection.Key }
@@ -129,7 +129,10 @@ const normalizeStoredSessionTabs = (key: string, tabs: SessionTabs) => {
 
 const currentRoute = (pathname: string, search: string): LayoutRoute => {
   const parts = pathname.split("/").filter(Boolean)
-  if (parts.length === 0) return { type: "home" }
+  if (parts.length === 0) {
+    const draftID = new URLSearchParams(search).get("draftId") ?? undefined
+    return draftID ? { type: "home", draftID } : { type: "home" }
+  }
 
   if (parts[0] === "new-session") {
     const draftID = new URLSearchParams(search).get("draftId")
@@ -168,7 +171,12 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
     const location = useLocation()
     const route = createMemo(() => {
       const value = currentRoute(location.pathname, location.search)
-      if (value.type === "home") return value
+      if (value.type === "home") {
+        if (!value.draftID) return value
+        const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === value.draftID)
+        if (draft) return { ...value, server: draft.server }
+        return value
+      }
       if (value.server) return value
       if (value.type === "draft") {
         const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === value.draftID)
@@ -304,6 +312,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         home: {
           selection: { server: server.key } as HomeProjectSelection,
         },
+        workspacePreview: {} as Record<string, { url?: string; manual?: boolean; autostartPty?: string }>,
       }),
     )
     const [ephemeral, setEphemeral] = createStore({
@@ -1010,6 +1019,45 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
                 opened.splice(to, 0, opened.splice(index, 1)[0])
               }),
             )
+          },
+        }
+      },
+      workspacePreview(workspaceKey: string | Accessor<string>) {
+        const key = createSessionKeyReader(workspaceKey, () => {})
+        return {
+          url: createMemo(() => store.workspacePreview?.[key()]?.url),
+          manual: createMemo(() => store.workspacePreview?.[key()]?.manual ?? false),
+          set(url: string | undefined, manual: boolean) {
+            const current = key()
+            if (!store.workspacePreview[current]) {
+              setStore("workspacePreview", current, { url, manual })
+              return
+            }
+            batch(() => {
+              setStore("workspacePreview", current, "url", url)
+              setStore("workspacePreview", current, "manual", manual)
+            })
+          },
+          clear() {
+            const current = key()
+            if (!store.workspacePreview[current]) return
+            setStore(
+              "workspacePreview",
+              current,
+              produce((draft) => {
+                draft.url = undefined
+                draft.manual = false
+                draft.autostartPty = undefined
+              }),
+            )
+          },
+          setAutostartPty(ptyID: string) {
+            const current = key()
+            if (!store.workspacePreview[current]) {
+              setStore("workspacePreview", current, { autostartPty: ptyID })
+              return
+            }
+            setStore("workspacePreview", current, "autostartPty", ptyID)
           },
         }
       },

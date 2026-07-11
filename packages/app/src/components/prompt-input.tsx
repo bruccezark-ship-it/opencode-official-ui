@@ -26,7 +26,6 @@ import {
   AgentPart,
   FileAttachmentPart,
 } from "@/context/prompt"
-import { useLayout } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useComments } from "@/context/comments"
@@ -205,7 +204,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const sync = useSync()
   const files = useFile()
   const prompt = props.state ?? usePrompt()
-  const layout = useLayout()
   const comments = useComments()
   const dialog = useDialog()
   const command = useCommand()
@@ -302,21 +300,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       schedule(attempts)
     }
 
+    const openFileTab = () => {
+      const tab = files.tab(item.path)
+      void tabs().open(tab)
+      tabs().setActive(tab)
+      void Promise.resolve(files.load(item.path)).finally(() => queueCommentFocus())
+    }
+
     const wantsReview = item.commentOrigin === "review" || (item.commentOrigin !== "file" && commentInReview(item.path))
     if (wantsReview) {
-      if (!props.controls.session.reviewPanel.opened()) props.controls.session.reviewPanel.open()
-      layout.fileTree.setTab("changes")
-      tabs().setActive("review")
-      queueCommentFocus()
+      openFileTab()
       return
     }
 
-    if (!props.controls.session.reviewPanel.opened()) props.controls.session.reviewPanel.open()
-    layout.fileTree.setTab("all")
-    const tab = files.tab(item.path)
-    void tabs().open(tab)
-    tabs().setActive(tab)
-    void Promise.resolve(files.load(item.path)).finally(() => queueCommentFocus())
+    openFileTab()
   }
 
   const recent = createMemo(() => {

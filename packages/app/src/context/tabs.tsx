@@ -32,7 +32,7 @@ type RecentTab = {
   key?: string
 }
 
-export const draftHref = (draftID: string) => `/new-session?draftId=${encodeURIComponent(draftID)}`
+export const draftHref = (draftID: string) => `/?draftId=${encodeURIComponent(draftID)}`
 
 export const tabHref = (tab: Tab) =>
   tab.type === "draft" ? draftHref(tab.draftID) : sessionHref(tab.server, tab.sessionId)
@@ -184,14 +184,27 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         return tab
       },
       newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string) {
-        const draftID = uuid()
+        const existing = store.find(
+          (tab): tab is DraftTab =>
+            tab.type === "draft" && tab.server === draft.server && tab.directory === draft.directory,
+        )
+        const draftID = existing?.draftID ?? uuid()
+        const href = prompt
+          ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}`
+          : draftHref(draftID)
+
+        if (existing) {
+          navigate(href, { replace: true })
+          return
+        }
+
         void startTransition(() => {
           setStore(
             produce((tabs) => {
               tabs.push({ type: "draft", draftID, ...draft })
             }),
           )
-          navigate(prompt ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}` : draftHref(draftID))
+          navigate(href, { replace: true })
         })
       },
       updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
@@ -205,7 +218,10 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
         // Keep the replacement and navigation atomic so /new-session never renders
         // after its backing draft tab has been removed from the store.
-        const active = location.pathname === "/new-session" && location.query.draftId === draftID
+        const active =
+          (location.pathname === "/new-session" || location.pathname === "/") &&
+          (location.query.draftId === draftID ||
+            new URLSearchParams(location.search).get("draftId") === draftID)
         const next = { type: "session" as const, ...session }
         void startTransition(() => {
           setStore(

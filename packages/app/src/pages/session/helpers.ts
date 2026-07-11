@@ -125,7 +125,7 @@ export const createOpenSessionFileTab = (input: {
   openTab: (tab: string) => void
   pathFromTab: (tab: string) => string | undefined
   loadFile: (path: string) => void
-  openReviewPanel: () => void
+  openReviewPanel?: () => void
   setActive: (tab: string) => void
 }) => {
   return (value: string) => {
@@ -136,7 +136,7 @@ export const createOpenSessionFileTab = (input: {
     if (!path) return
 
     input.loadFile(path)
-    input.openReviewPanel()
+    input.openReviewPanel?.()
     input.setActive(next)
   }
 }

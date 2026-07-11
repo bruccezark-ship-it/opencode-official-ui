@@ -9,7 +9,7 @@ import { Font } from "@opencode-ai/ui/font"
 import { Splash } from "@opencode-ai/ui/logo"
 import { ThemeProvider } from "@opencode-ai/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
-import { type BaseRouterProps, Navigate, Route, Router, useParams, useSearchParams } from "@solidjs/router"
+import { type BaseRouterProps, Navigate, Route, Router, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { Effect } from "effect"
 import {
@@ -26,17 +26,18 @@ import {
   onCleanup,
   type ParentProps,
   Show,
+  startTransition,
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
 import { FileProvider } from "@/context/file"
 import { ServerSDKProvider } from "@/context/server-sdk"
-import { ServerSyncProvider } from "@/context/server-sync"
+import { ServerSyncProvider, useServerSync } from "@/context/server-sync"
 import { GlobalProvider, useGlobal } from "@/context/global"
 import { HighlightsProvider } from "@/context/highlights"
 import { LanguageProvider, type Locale, useLanguage } from "@/context/language"
-import { LayoutProvider } from "@/context/layout"
+import { LayoutProvider, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { NotificationProvider } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
@@ -44,7 +45,7 @@ import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
 import { ServerConnection, ServerProvider, serverName, useServer } from "@/context/server"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
+import { TabsProvider, draftHref, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -55,13 +56,21 @@ import { useCheckServerHealth } from "./utils/server-health"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
 
 import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
-import { NewHome, LegacyHome } from "@/pages/home"
+import { HomeComposer } from "@/pages/home-composer"
+import {
+  findHomeDraft,
+  findMatchingHomeDraft,
+  homeDraftHref,
+  registerHomeWorkspace,
+  resolveHomeDraftDirectory,
+} from "@/pages/home-draft"
 
 const NewSession = lazy(() => import("@/pages/new-session"))
 
 const SessionRoute = () => {
   const settings = useSettings()
   const params = useParams()
+  const navigate = useNavigate()
   const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const sdk = useSDK()
   const server = useServer()
@@ -80,11 +89,24 @@ const SessionRoute = () => {
   }
 
   // When the new layout is enabled, the legacy new-session route (/:dir/session with no id)
-  // is replaced by a draft at /new-session?draftId=…
+  // is replaced by a draft at /?draftId=…
   createEffect(() => {
     if (!settings.general.newLayoutDesigns()) return
     if (params.id || search.draftId) return
     if (!tabs.ready() || !sdk().directory) return
+
+    const existing = tabs.store.find(
+      (tab): tab is DraftTab =>
+        tab.type === "draft" && tab.server === server.key && tab.directory === sdk().directory,
+    )
+    if (existing) {
+      const href = search.prompt
+        ? `${draftHref(existing.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
+        : draftHref(existing.draftID)
+      navigate(href, { replace: true })
+      return
+    }
+
     tabs.newDraft({ server: server.key, directory: sdk().directory }, search.prompt)
   })
 
@@ -292,6 +314,97 @@ function NewAppLayout(props: ParentProps<{ serverScoped?: JSX.Element }>) {
         <NewLayout>{props.children}</NewLayout>
       </ServerScopedProviders>
     </SelectedServerProviders>
+  )
+}
+
+function HomeRoute() {
+  const settings = useSettings()
+
+  return (
+    <Show
+      when={settings.general.newLayoutDesigns()}
+      fallback={
+        <SelectedServerProviders>
+          <ServerScopedProviders>
+            <NewLayout>
+              <HomeRouteContent />
+            </NewLayout>
+          </ServerScopedProviders>
+        </SelectedServerProviders>
+      }
+    >
+      <HomeRouteContent />
+    </Show>
+  )
+}
+
+function HomeRouteContent() {
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
+  const navigate = useNavigate()
+  const tabs = useTabs()
+  const global = useGlobal()
+  const server = useServer()
+  const layout = useLayout()
+  const sync = useServerSync()
+
+  const draft = createMemo(() => {
+    if (!tabs.ready()) return
+
+    const byID = findHomeDraft(tabs.store, search.draftId)
+    if (byID) return byID
+
+    const conn = server.current
+    if (!conn) return
+
+    const directory = resolveHomeDraftDirectory(conn, layout, global, sync().data.path.home)
+    if (!directory) return
+
+    return findMatchingHomeDraft(tabs.store, ServerConnection.key(conn), directory)
+  })
+
+  createEffect(() => {
+    if (!tabs.ready()) return
+
+    const draftID = search.draftId
+    const current = draft()
+
+    if (draftID && !current) return
+
+    if (current) {
+      if (!draftID || draftID !== current.draftID) {
+        const href = search.prompt
+          ? `${homeDraftHref(current.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
+          : homeDraftHref(current.draftID)
+        navigate(href, { replace: true })
+      }
+      return
+    }
+
+    const conn = server.current
+    if (!conn) return
+    const directory = resolveHomeDraftDirectory(conn, layout, global, sync().data.path.home)
+    if (!directory) return
+    registerHomeWorkspace(layout, global, conn, directory)
+
+    startTransition(() => {
+      tabs.newDraft({ server: ServerConnection.key(conn), directory }, search.prompt)
+    })
+  })
+
+  return (
+    <Show when={tabs.ready() && draft()} keyed>
+      {(draft) => (
+        <SDKProvider directory={() => draft.directory}>
+          <DirectoryDataProvider directory={() => draft.directory} server={() => draft.server} draftID={draft.draftID}>
+            <DraftProviders>
+              <div class="flex min-h-0 w-full flex-1 flex-col">
+                <HomeComposer />
+              </div>
+            </DraftProviders>
+          </DirectoryDataProvider>
+        </SDKProvider>
+      )}
+    </Show>
   )
 }
 
@@ -542,14 +655,13 @@ function Routes(props: { serverScoped?: JSX.Element }) {
           <LegacyServerLayout serverScoped={props.serverScoped}>{routeProps.children}</LegacyServerLayout>
         )}
       >
-        <Show when={!settings.general.newLayoutDesigns()}>{<Route path="/" component={LegacyHome} />}</Show>
         <Route path="/:dir" component={DirectoryLayout}>
           <Route path="/" component={() => <Navigate href="session" />} />
           <Route path="/session/:id?" component={SessionRoute} />
         </Route>
       </Route>
+      <Route path="/" component={HomeRoute} />
       <Show when={settings.general.newLayoutDesigns()}>
-        <Route path="/" component={NewHome} />
         <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
       </Show>
       <Route path="/new-session" component={DraftRoute} />
