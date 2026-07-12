@@ -54,6 +54,7 @@ import NewLayout from "@/pages/layout-new"
 import { ErrorPage } from "./pages/error"
 import { useCheckServerHealth } from "./utils/server-health"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
+import { pathKey } from "@/utils/path-key"
 
 import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
 import { HomeComposer } from "@/pages/home-composer"
@@ -62,6 +63,7 @@ import {
   findMatchingHomeDraft,
   homeDraftHref,
   registerHomeWorkspace,
+  resolveDraftServerConnection,
   resolveHomeDraftDirectory,
 } from "@/pages/home-draft"
 
@@ -70,9 +72,6 @@ const NewSession = lazy(() => import("@/pages/new-session"))
 const SessionRoute = () => {
   const settings = useSettings()
   const params = useParams()
-  const navigate = useNavigate()
-  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
-  const sdk = useSDK()
   const server = useServer()
   const tabs = useTabs()
 
@@ -87,28 +86,6 @@ const SessionRoute = () => {
       </Show>
     )
   }
-
-  // When the new layout is enabled, the legacy new-session route (/:dir/session with no id)
-  // is replaced by a draft at /?draftId=…
-  createEffect(() => {
-    if (!settings.general.newLayoutDesigns()) return
-    if (params.id || search.draftId) return
-    if (!tabs.ready() || !sdk().directory) return
-
-    const existing = tabs.store.find(
-      (tab): tab is DraftTab =>
-        tab.type === "draft" && tab.server === server.key && tab.directory === sdk().directory,
-    )
-    if (existing) {
-      const href = search.prompt
-        ? `${draftHref(existing.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
-        : draftHref(existing.draftID)
-      navigate(href, { replace: true })
-      return
-    }
-
-    tabs.newDraft({ server: server.key, directory: sdk().directory }, search.prompt)
-  })
 
   return <SessionPage />
 }
@@ -172,27 +149,46 @@ function DraftRoute() {
   )
 }
 
-function ResolvedDraftRoute(props: { draft: DraftTab }) {
+function HomeRouteLoading() {
+  return (
+    <div class="flex min-h-0 w-full flex-1 items-center justify-center">
+      <Splash class="h-20 w-16 animate-pulse opacity-50" />
+    </div>
+  )
+}
+
+function DraftScopedProviders(props: ParentProps<{ draft: DraftTab }>) {
   const global = useGlobal()
-  const conn = createMemo(() => global.servers.list().find((item) => ServerConnection.key(item) === props.draft.server))
+  const server = useServer()
+  const conn = createMemo(() =>
+    resolveDraftServerConnection(global.servers.list(), props.draft.server, server.current),
+  )
   const directory = () => props.draft.directory
   const serverKey = () => props.draft.server
 
   return (
-    <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
+    <Show when={conn()} keyed fallback={<HomeRouteLoading />}>
       <ServerSDKProvider server={conn}>
         <ServerSyncProvider server={conn}>
           <DraftServerScopedProviders directory={directory}>
             <SDKProvider directory={directory}>
-              <DirectoryDataProvider directory={directory} server={serverKey}>
-                <DraftProviders>
-                  <NewSession />
-                </DraftProviders>
+              <DirectoryDataProvider directory={directory} server={serverKey} draftID={props.draft.draftID}>
+                <DraftProviders>{props.children}</DraftProviders>
               </DirectoryDataProvider>
             </SDKProvider>
           </DraftServerScopedProviders>
         </ServerSyncProvider>
       </ServerSDKProvider>
+    </Show>
+  )
+}
+
+function ResolvedDraftRoute(props: { draft: DraftTab }) {
+  return (
+    <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
+      <DraftScopedProviders draft={props.draft}>
+        <NewSession />
+      </DraftScopedProviders>
     </Show>
   )
 }
@@ -347,6 +343,22 @@ function HomeRouteContent() {
   const layout = useLayout()
   const sync = useServerSync()
 
+  let homeDraftAction: string | undefined
+
+  const homeDirectory = createMemo(() => {
+    const conn = server.current
+    if (!conn) return ""
+
+    const path = sync().data.path
+    return resolveHomeDraftDirectory(
+      conn,
+      layout,
+      global,
+      path.home,
+      path.directory || path.worktree,
+    )
+  })
+
   const draft = createMemo(() => {
     if (!tabs.ready()) return
 
@@ -356,53 +368,162 @@ function HomeRouteContent() {
     const conn = server.current
     if (!conn) return
 
-    const directory = resolveHomeDraftDirectory(conn, layout, global, sync().data.path.home)
+    const directory = homeDirectory()
     if (!directory) return
 
     return findMatchingHomeDraft(tabs.store, ServerConnection.key(conn), directory)
+  })
+
+  const draftScope = createMemo(() => {
+    const current = draft()
+    if (!current) return
+    return current.draftID
   })
 
   createEffect(() => {
     if (!tabs.ready()) return
 
     const draftID = search.draftId
-    const current = draft()
+    const conn = server.current
+    if (!conn) return
 
-    if (draftID && !current) return
+    const key = ServerConnection.key(conn)
+    const directory = homeDirectory()
 
-    if (current) {
-      if (!draftID || draftID !== current.draftID) {
-        const href = search.prompt
-          ? `${homeDraftHref(current.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
-          : homeDraftHref(current.draftID)
-        navigate(href, { replace: true })
+    if (draftID) {
+      const byID = findHomeDraft(tabs.store, draftID)
+      if (!byID) {
+        const invalidKey = `invalid:${draftID}`
+        if (homeDraftAction === invalidKey) return
+        homeDraftAction = invalidKey
+        queueMicrotask(() => {
+          if (findHomeDraft(tabs.store, draftID)) return
+          const href = search.prompt ? `/?prompt=${encodeURIComponent(search.prompt)}` : "/"
+          navigate(href, { replace: true })
+        })
+        return
       }
+
+      if (byID.server !== key) {
+        const mismatchKey = `server:${key}\0${draftID}`
+        if (homeDraftAction === mismatchKey) return
+        homeDraftAction = mismatchKey
+        if (layout.home.selection().server !== key) {
+          layout.home.setSelection({ server: key })
+        }
+        const href = search.prompt ? `/?prompt=${encodeURIComponent(search.prompt)}` : "/"
+        navigate(href, { replace: true })
+        return
+      }
+
+      const selection = layout.home.selection()
+      if (
+        selection.server === key &&
+        selection.directory &&
+        pathKey(selection.directory) !== pathKey(byID.directory)
+      ) {
+        const projectDraft = findMatchingHomeDraft(tabs.store, key, selection.directory)
+        if (projectDraft && projectDraft.draftID !== draftID) {
+          const redirectKey = `selection:${projectDraft.draftID}`
+          if (homeDraftAction === redirectKey) return
+          homeDraftAction = redirectKey
+          const href = search.prompt
+            ? `${homeDraftHref(projectDraft.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
+            : homeDraftHref(projectDraft.draftID)
+          navigate(href, { replace: true })
+          return
+        }
+
+        if (!projectDraft) {
+          const createKey = `create:${key}\0${pathKey(selection.directory)}`
+          if (homeDraftAction === createKey) return
+          homeDraftAction = createKey
+          tabs.newDraft({ server: key, directory: selection.directory }, search.prompt)
+          return
+        }
+      }
+
+      homeDraftAction = undefined
       return
     }
 
-    const conn = server.current
-    if (!conn) return
-    const directory = resolveHomeDraftDirectory(conn, layout, global, sync().data.path.home)
+    homeDraftAction = undefined
+
     if (!directory) return
 
-    startTransition(() => {
-      tabs.newDraft({ server: ServerConnection.key(conn), directory }, search.prompt)
-    })
+    let selection = layout.home.selection()
+    if (selection.server !== key) {
+      layout.home.setSelection({ server: key })
+      selection = { server: key }
+    }
+
+    if (
+      selection.server === key &&
+      selection.directory &&
+      pathKey(selection.directory) !== pathKey(directory)
+    ) {
+      const projectDraft = findMatchingHomeDraft(tabs.store, key, selection.directory)
+      if (projectDraft) {
+        const redirectKey = `redirect:${projectDraft.draftID}`
+        if (homeDraftAction === redirectKey) return
+        homeDraftAction = redirectKey
+        const href = search.prompt
+          ? `${homeDraftHref(projectDraft.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
+          : homeDraftHref(projectDraft.draftID)
+        navigate(href, { replace: true })
+        return
+      }
+    }
+
+    const existing = findMatchingHomeDraft(tabs.store, key, directory)
+    if (existing) {
+      const redirectKey = `redirect:${existing.draftID}`
+      if (homeDraftAction === redirectKey) return
+      homeDraftAction = redirectKey
+      const href = search.prompt
+        ? `${homeDraftHref(existing.draftID)}&prompt=${encodeURIComponent(search.prompt)}`
+        : homeDraftHref(existing.draftID)
+      navigate(href, { replace: true })
+      return
+    }
+
+    const alreadyCreating = tabs.store.some(
+      (tab): tab is DraftTab =>
+        tab.type === "draft" && tab.server === key && pathKey(tab.directory) === pathKey(directory),
+    )
+    if (alreadyCreating) return
+
+    const createKey = `create:${key}\0${pathKey(directory)}`
+    if (homeDraftAction === createKey) return
+    homeDraftAction = createKey
+    tabs.newDraft({ server: key, directory }, search.prompt)
   })
 
   return (
-    <Show when={tabs.ready() && draft()} keyed>
-      {(draft) => (
-        <SDKProvider directory={() => draft.directory}>
-          <DirectoryDataProvider directory={() => draft.directory} server={() => draft.server} draftID={draft.draftID}>
-            <DraftProviders>
-              <div class="flex min-h-0 w-full flex-1 flex-col">
-                <HomeComposer />
-              </div>
-            </DraftProviders>
-          </DirectoryDataProvider>
-        </SDKProvider>
-      )}
+    <Show when={tabs.ready()} fallback={<HomeRouteLoading />}>
+      <Show when={draftScope()} keyed fallback={<HomeRouteLoading />}>
+        {() => {
+          const current = draft()
+          if (!current) return null
+          const draftDirectory = () => draft()?.directory ?? current.directory
+          const draftServer = () => draft()?.server ?? current.server
+          return (
+            <SDKProvider directory={draftDirectory}>
+              <DirectoryDataProvider
+                directory={draftDirectory}
+                server={draftServer}
+                draftID={current.draftID}
+              >
+                <DraftProviders>
+                  <div class="flex min-h-0 w-full flex-1 flex-col">
+                    <HomeComposer />
+                  </div>
+                </DraftProviders>
+              </DirectoryDataProvider>
+            </SDKProvider>
+          )
+        }}
+      </Show>
     </Show>
   )
 }

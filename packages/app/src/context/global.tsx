@@ -115,7 +115,11 @@ function createServerCtx(
     const projectID = childStore.project
     const metadata = projectID
       ? sync.data.project.find((x) => x.id === projectID)
-      : sync.data.project.find((x) => x.worktree === project.worktree)
+      : sync.data.project.find(
+          (x) =>
+            pathKey(x.worktree) === pathKey(project.worktree) ||
+            x.sandboxes?.some((sandbox) => pathKey(sandbox) === pathKey(project.worktree)),
+        )
 
     // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
     // Without this, different subdirectories of the same git repo would share the same

@@ -9,6 +9,7 @@ import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
+import { pathKey } from "@/utils/path-key"
 import { createTabMemory } from "./tab-memory"
 import { nextTabAfterClose, pushClosedTab, removeClosedTabs, takeClosedTab, type ClosedTab } from "./closed-tabs"
 
@@ -186,7 +187,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string) {
         const existing = store.find(
           (tab): tab is DraftTab =>
-            tab.type === "draft" && tab.server === draft.server && tab.directory === draft.directory,
+            tab.type === "draft" &&
+            tab.server === draft.server &&
+            pathKey(tab.directory) === pathKey(draft.directory),
         )
         const draftID = existing?.draftID ?? uuid()
         const href = prompt
@@ -198,14 +201,12 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           return
         }
 
-        void startTransition(() => {
-          setStore(
-            produce((tabs) => {
-              tabs.push({ type: "draft", draftID, ...draft })
-            }),
-          )
-          navigate(href, { replace: true })
-        })
+        setStore(
+          produce((tabs) => {
+            tabs.push({ type: "draft", draftID, ...draft })
+          }),
+        )
+        navigate(href, { replace: true })
       },
       updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
         void startTransition(() => {

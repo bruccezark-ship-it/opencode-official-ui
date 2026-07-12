@@ -1,8 +1,16 @@
 const DEV_URL_PATTERN =
-  /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3})(?::\d+)?(?:\/[^\s<>"'`)\]]*)?/gi
+  /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:\/[^\s<>"'`)\]]*)?/gi
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"])
 const EXCLUDED_PORTS = new Set(["4096"])
+
+function isIpv4(hostname: string) {
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)) return false
+  return hostname.split(".").every((part) => {
+    const value = Number(part)
+    return Number.isInteger(value) && value >= 0 && value <= 255
+  })
+}
 
 export function isLoopbackPreviewHost(hostname: string) {
   return LOOPBACK_HOSTS.has(hostname)
@@ -13,6 +21,7 @@ export function isAllowedPreviewHost(hostname: string) {
   if (/^192\.168\./.test(hostname)) return true
   if (/^10\./.test(hostname)) return true
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true
+  if (isIpv4(hostname)) return true
   return false
 }
 

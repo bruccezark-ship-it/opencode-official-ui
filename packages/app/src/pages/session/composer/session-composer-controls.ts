@@ -17,6 +17,7 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { useProviders } from "@/hooks/use-providers"
 import { pathKey } from "@/utils/path-key"
+import { findMatchingHomeDraft, homeDraftHref } from "@/pages/home-draft"
 
 export function createPromptInputController(input: {
   sessionKey: Accessor<string>
@@ -88,7 +89,15 @@ export function createPromptProjectControls() {
       const target = global.ensureServerCtx(conn)
       target.projects.open(worktree)
       target.projects.touch(worktree)
-      tabs.updateDraft(search.draftId, { server: ServerConnection.key(conn), directory: worktree })
+      const key = ServerConnection.key(conn)
+      const existing = findMatchingHomeDraft(tabs.store, key, worktree)
+      if (existing) {
+        if (search.draftId !== existing.draftID) {
+          navigate(homeDraftHref(existing.draftID), { replace: true })
+        }
+        return
+      }
+      tabs.newDraft({ server: key, directory: worktree })
       return
     }
 

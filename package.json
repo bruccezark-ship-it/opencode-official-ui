@@ -9,7 +9,13 @@
     "dev": "bun --cwd packages/app dev",
     "build": "bun --cwd packages/app build",
     "serve": "bun --cwd packages/app serve",
-    "preview": "bun --cwd packages/app serve"
+    "preview": "bun --cwd packages/app serve",
+    "opencode": "bun scripts/opencode-cli.ts",
+    "opencode:health": "bun scripts/opencode-cli.ts health",
+    "opencode:projects": "bun scripts/opencode-cli.ts projects"
+  },
+  "dependencies": {
+    "@opencode-ai/sdk": "workspace:*"
   },
   "workspaces": {
     "packages": [

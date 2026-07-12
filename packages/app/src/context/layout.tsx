@@ -311,6 +311,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         home: {
           selection: { server: server.key } as HomeProjectSelection,
+          exactProjects: {} as Partial<Record<ServerConnection.Key, string[]>>,
         },
         workspacePreview: {} as Record<string, { url?: string; manual?: boolean; autostartPty?: string }>,
       }),
@@ -449,7 +450,11 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       const projectID = childStore.project
       const metadata = projectID
         ? serverSync().data.project.find((x) => x.id === projectID)
-        : serverSync().data.project.find((x) => x.worktree === project.worktree)
+        : serverSync().data.project.find(
+            (x) =>
+              pathKey(x.worktree) === pathKey(project.worktree) ||
+              x.sandboxes?.some((sandbox) => pathKey(sandbox) === pathKey(project.worktree)),
+          )
 
       // Preserve local icon override from per-workspace localStorage cache (childStore.icon).
       // Without this, different subdirectories of the same git repo would share the same
@@ -496,18 +501,22 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
 
     createEffect(() => {
       const projects = server.projects.list()
-      const seen = new Set(projects.map((project) => project.worktree))
+      const exact = new Set(store.home.exactProjects?.[server.key] ?? [])
+      const seen = new Set(projects.map((project) => pathKey(project.worktree)))
 
       batch(() => {
         for (const project of projects) {
+          if (exact.has(pathKey(project.worktree))) continue
+
           const root = rootFor(project.worktree)
-          if (root === project.worktree) continue
+          if (pathKey(root) === pathKey(project.worktree)) continue
 
           server.projects.remove(project.worktree)
 
-          if (!seen.has(root)) {
+          const rootKey = pathKey(root)
+          if (!seen.has(rootKey)) {
             server.projects.open(root)
-            seen.add(root)
+            seen.add(rootKey)
           }
 
           if (project.expanded) server.projects.expand(root)
@@ -610,6 +619,13 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         setSelection(selection: HomeProjectSelection) {
           setStore("home", "selection", reconcile(selection))
         },
+        markExactProject(directory: string) {
+          const key = pathKey(directory)
+          const serverKey = server.key
+          const current = store.home.exactProjects?.[serverKey] ?? []
+          if (current.includes(key)) return
+          setStore("home", "exactProjects", serverKey, [...current, key])
+        },
       },
       handoff: {
         tabs: createMemo(() => store.handoff?.tabs),
@@ -631,11 +647,18 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
             .slice(0, RECENTLY_CLOSED_DISPLAY_LIMIT)
             .map((worktree) => enrich({ worktree, expanded: false }))
         }),
-        open(directory: string) {
-          const root = rootFor(directory)
-          if (server.projects.list().find((x) => x.worktree === root)) return
-          void serverSync().project.loadSessions(root)
-          server.projects.open(root)
+        open(directory: string, options?: { exact?: boolean }) {
+          const target = options?.exact ? directory : rootFor(directory)
+          if (options?.exact) {
+            const key = pathKey(directory)
+            const current = store.home.exactProjects?.[server.key] ?? []
+            if (!current.includes(key)) {
+              setStore("home", "exactProjects", server.key, [...current, key])
+            }
+          }
+          if (server.projects.list().some((x) => pathKey(x.worktree) === pathKey(target))) return
+          void serverSync().project.loadSessions(target)
+          server.projects.open(target)
         },
         close(directory: string) {
           server.projects.close(directory)

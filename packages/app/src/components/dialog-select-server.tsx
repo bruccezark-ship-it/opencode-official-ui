@@ -368,10 +368,10 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     options.onSelect?.()
     if (persist && conn.type === "http") {
       server.add(conn)
-      navigate("/")
+      navigate("/", { replace: true })
       return
     }
-    navigate("/")
+    navigate("/", { replace: true })
     queueMicrotask(() => server.setActive(ServerConnection.key(conn)))
   }
 

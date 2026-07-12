@@ -53,6 +53,7 @@ export interface ListRef {
   onKeyDown: (e: KeyboardEvent) => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
   setFilter: (value: string) => void
+  getFilter: () => string
 }
 
 export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) {
@@ -200,6 +201,7 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
     onKeyDown: handleKey,
     setScrollRef,
     setFilter: (value) => applyFilter(value, { ref: true }),
+    getFilter: () => filter(),
   })
 
   const renderAdd = () => {

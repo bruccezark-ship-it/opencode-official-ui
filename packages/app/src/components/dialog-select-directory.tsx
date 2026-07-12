@@ -8,7 +8,7 @@ import { createMemo, createResource, createSignal } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
 import { useGlobal } from "@/context/global"
-import { cleanPickerInput, createDirectorySearch, displayPickerPath } from "./directory-picker-domain"
+import { cleanPickerInput, createDirectorySearch, displayPickerPath, canonicalPickerPath, nativePickerPath, normalizePickerDrive, pickerAbsoluteInput, pickerRoot, trimPickerPath } from "./directory-picker-domain"
 
 interface DialogSelectDirectoryProps {
   title?: string
@@ -122,6 +122,17 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
     dialog.close()
   }
 
+  async function resolveTypedPath() {
+    const raw = cleanPickerInput(list?.getFilter() ?? filter())
+    if (!raw) return false
+    const absolute = canonicalPickerPath(pickerAbsoluteInput(raw, home(), start() || home() || raw))
+    const rooted = pickerRoot(absolute) || raw.startsWith("~") || raw.includes("/") || raw.includes("\\")
+    if (!rooted) return false
+    const directory = nativePickerPath(trimPickerPath(absolute))
+    resolve(directory)
+    return true
+  }
+
   return (
     <Dialog title={props.title ?? language.t("command.project.open")}>
       <List
@@ -143,6 +154,16 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
         ref={(r) => (list = r)}
         onFilter={(value) => setFilter(cleanPickerInput(value))}
         onKeyEvent={(e, item) => {
+          if (e.key === "Enter" && !e.isComposing) {
+            const raw = cleanPickerInput(list?.getFilter() ?? filter())
+            const typedAbsolute = raw && (pickerRoot(normalizePickerDrive(raw)) || raw.includes("/") || raw.includes("\\"))
+            if (typedAbsolute) {
+              e.preventDefault()
+              e.stopPropagation()
+              void resolveTypedPath()
+              return
+            }
+          }
           if (e.key !== "Tab") return
           if (e.shiftKey) return
           if (!item) return

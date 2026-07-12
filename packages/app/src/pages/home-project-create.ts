@@ -19,10 +19,21 @@ function joinPath(base: string, segment: string) {
   return `${trimmed}${sep}${segment}`
 }
 
+function homeProjectsRoot(homedir: string) {
+  return pathKey(joinPath(homedir, PROJECTS_FOLDER))
+}
+
 function isHomeProjectsPath(worktree: string, homedir: string) {
-  const root = pathKey(joinPath(homedir, PROJECTS_FOLDER))
+  const root = homeProjectsRoot(homedir)
   const key = pathKey(worktree)
   return key === root || key.startsWith(`${root}/`)
+}
+
+export function isDeletableHomeProjectPath(worktree: string, homedir: string) {
+  if (!worktree || !homedir) return false
+  const root = homeProjectsRoot(homedir)
+  const key = pathKey(worktree)
+  return key !== root && key.startsWith(`${root}/`)
 }
 
 function isUsablePtyContext(worktree: string, homedir: string) {
@@ -112,6 +123,19 @@ function windowsMkdirArgs(directory: string) {
   ]
 }
 
+function windowsRemoveArgs(directory: string) {
+  const escaped = directory.replace(/'/g, "''")
+  return [
+    "/d",
+    "/s",
+    "/c",
+    "powershell",
+    "-NoProfile",
+    "-Command",
+    `Remove-Item -LiteralPath '${escaped}' -Recurse -Force -ErrorAction Stop`,
+  ]
+}
+
 async function runPty(
   client: OpencodeClient,
   ptyContextDirectory: string,
@@ -161,6 +185,41 @@ async function mkdirDirectory(
     ]
     if (await runPty(client, ptyContextDirectory, fallback, "create-project-fallback")) return directory
   }
+}
+
+function resolveDeletePtyContextDirectories(
+  projects: LocalProject[],
+  homedir: string,
+  serverProjects: Project[],
+  directory: string,
+) {
+  const remaining = projects.filter((project) => pathKey(project.worktree) !== pathKey(directory))
+  const candidates = resolvePtyContextDirectories(remaining, homedir, serverProjects)
+  if (candidates.length > 0) return candidates
+  if (homedir) return [homedir]
+  return []
+}
+
+async function rmdirDirectory(
+  client: OpencodeClient,
+  ptyContextDirectories: string[],
+  directory: string,
+) {
+  const win = isWindowsPath(directory)
+  const primaryArgs = win
+    ? windowsRemoveArgs(directory)
+    : ["-c", `rm -rf "${directory}"`]
+
+  for (const ptyContextDirectory of ptyContextDirectories) {
+    if (await runPty(client, ptyContextDirectory, primaryArgs, "delete-project")) return true
+
+    if (!win) continue
+
+    const fallback = ["/d", "/s", "/c", `rmdir /s /q "${directory}"`]
+    if (await runPty(client, ptyContextDirectory, fallback, "delete-project-fallback")) return true
+  }
+
+  return false
 }
 
 async function resolveProjectName(
@@ -248,4 +307,26 @@ export async function createHomeProjectDirectory(input: {
   }
 
   return physical
+}
+
+export async function deleteHomeProjectDirectory(input: {
+  client: OpencodeClient
+  homedir: string
+  directory: string
+  projects: LocalProject[]
+  serverProjects?: Project[]
+}) {
+  const { client, homedir, directory, projects } = input
+  if (!homedir || !isDeletableHomeProjectPath(directory, homedir)) return true
+
+  const serverProjects = await resolveServerProjects(client, input.serverProjects)
+  const ptyContextDirectories = resolveDeletePtyContextDirectories(
+    projects,
+    homedir,
+    serverProjects,
+    directory,
+  )
+  if (ptyContextDirectories.length === 0) return false
+
+  return rmdirDirectory(client, ptyContextDirectories, directory)
 }

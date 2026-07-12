@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  isDeletableHomeProjectPath,
   isHomeRoute,
   resolveHomeTemplateProjectID,
   resolvePtyContextDirectory,
@@ -53,5 +54,14 @@ describe("home project create", () => {
       ] as any,
     )
     expect(worktree).toBe("D:\\test")
+  })
+
+  test("isDeletableHomeProjectPath only allows opencode-projects children", () => {
+    const homedir = "C:\\Users\\Administrator"
+    expect(isDeletableHomeProjectPath("C:\\Users\\Administrator\\opencode-projects\\kind-tiger", homedir)).toBe(
+      true,
+    )
+    expect(isDeletableHomeProjectPath("C:\\Users\\Administrator\\opencode-projects", homedir)).toBe(false)
+    expect(isDeletableHomeProjectPath("D:\\huagong", homedir)).toBe(false)
   })
 })

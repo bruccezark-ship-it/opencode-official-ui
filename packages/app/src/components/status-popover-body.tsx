@@ -141,7 +141,7 @@ export function StatusPopoverServerBody() {
         blocked: global.servers.health[key]?.healthy === false,
         active: !!server.current && key === ServerConnection.key(server.current),
         onSelect: () => {
-          navigate("/")
+          navigate("/", { replace: true })
           queueMicrotask(() => server.setActive(key))
         },
       }
@@ -340,7 +340,7 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
                         aria-disabled={blocked()}
                         onClick={() => {
                           if (blocked()) return
-                          navigate("/")
+                          navigate("/", { replace: true })
                           queueMicrotask(() => server.setActive(key))
                         }}
                       >

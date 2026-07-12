@@ -9,6 +9,13 @@ import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
+import { ServerConnection, useServer } from "@/context/server"
+import { useServerSync } from "@/context/server-sync"
+import { useTabs } from "@/context/tabs"
+import { useGlobal } from "@/context/global"
+import { useLayout } from "@/context/layout"
+import { resolveHomeDraftHref } from "@/pages/home-draft"
+import { stopWorkspacePreviewDevServer } from "@/pages/session/preview-runner"
 import { StatusPopoverV2 } from "@/components/status-popover"
 import { useSettingsCommand, useSettingsDialog } from "@/components/settings-dialog"
 import { createMediaQuery } from "@solid-primitives/media"
@@ -177,9 +184,39 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
 
 function TitlebarHomeLogo() {
   const language = useLanguage()
+  const tabs = useTabs()
+  const server = useServer()
+  const sync = useServerSync()
+  const global = useGlobal()
+  const layout = useLayout()
+
+  const href = createMemo(() => {
+    if (!tabs.ready()) return "/"
+    const conn = server.current
+    if (!conn) return "/"
+
+    const path = sync().data.path
+    return resolveHomeDraftHref({
+      tabs: tabs.store,
+      server: ServerConnection.key(conn),
+      homedir: path.home,
+      fallbackDirectory: path.directory || path.worktree,
+    })
+  })
+
+  const stopPreview = () => {
+    const selection = layout.home.selection()
+    if (!selection.directory) return
+    void stopWorkspacePreviewDevServer({
+      global,
+      layout,
+      server: selection.server,
+      directory: selection.directory,
+    })
+  }
 
   return (
-    <A href="/" data-slot="titlebar-home-logo" aria-label={language.t("home.title")}>
+    <A href={href()} data-slot="titlebar-home-logo" aria-label={language.t("home.title")} onClick={stopPreview}>
       <Mark class="shrink-0" />
       <span data-slot="titlebar-home-logo-text">尚网</span>
     </A>

@@ -101,6 +101,17 @@ export function getProjectAvatarSource(id?: string, icon?: { color?: string; url
   return icon?.url
 }
 
+export function findProjectWorktree<T extends { worktree: string; sandboxes?: string[] }>(
+  projects: T[],
+  directory: string,
+) {
+  const key = pathKey(directory)
+  return projects.find(
+    (project) =>
+      pathKey(project.worktree) === key || project.sandboxes?.some((sandbox) => pathKey(sandbox) === key),
+  )?.worktree
+}
+
 export function projectForSession<T extends { id?: string; worktree: string; sandboxes?: string[] }>(
   session: Session,
   projects: T[],

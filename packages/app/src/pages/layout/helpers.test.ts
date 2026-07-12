@@ -13,6 +13,7 @@ import {
   displayName,
   effectiveWorkspaceOrder,
   errorMessage,
+  findProjectWorktree,
   hasProjectPermissions,
   homeProjectNavigation,
   homeProjectDirectories,
@@ -287,6 +288,22 @@ describe("layout workspace helpers", () => {
     ).toEqual({
       href: "/YW1hem9u/session",
     })
+  })
+
+  test("finds project worktree by normalized path", () => {
+    expect(
+      findProjectWorktree(
+        [{ worktree: "D:/project", expanded: true }],
+        "D:\\project",
+      ),
+    ).toBe("D:/project")
+    expect(
+      findProjectWorktree(
+        [{ worktree: "/repo", expanded: true, sandboxes: ["/repo/.sandbox/dev"] }],
+        "/repo/.sandbox/dev",
+      ),
+    ).toBe("/repo")
+    expect(findProjectWorktree([{ worktree: "/repo", expanded: true }], "/missing")).toBeUndefined()
   })
 
   test("preserves picker order when adding multiple projects", () => {

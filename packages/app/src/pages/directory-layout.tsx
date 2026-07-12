@@ -8,6 +8,7 @@ import { LocalProvider } from "@/context/local"
 import { SDKProvider } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { decode64 } from "@/utils/base64"
+import { pathKey } from "@/utils/path-key"
 import { Schema } from "effect"
 import type { ServerConnection } from "@/context/server"
 import { sessionHref } from "@/utils/session-route"
@@ -37,7 +38,7 @@ export function DirectoryDataProvider(
     // A draft lives at /new-session?draftId=… and has no directory segment to normalize.
     if (props.draftID || props.server?.()) return
     const next = sync().data.path.directory
-    if (!next || next === directory()) return
+    if (!next || pathKey(next) === pathKey(directory())) return
     const path = location.pathname.slice(slug().length + 1)
     navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, { replace: true })
   })

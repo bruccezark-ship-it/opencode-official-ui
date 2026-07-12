@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "openweb-ui",
+      "dependencies": {
+        "@opencode-ai/sdk": "workspace:*",
+      },
       "devDependencies": {
         "@tsconfig/bun": "catalog:",
       },

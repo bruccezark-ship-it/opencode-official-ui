@@ -197,6 +197,40 @@ describe("createServerProjects", () => {
       dispose()
     })
   })
+
+  test("dedupes project opens by normalized path", () => {
+    createRoot((dispose) => {
+      const [scope] = createSignal(ServerScope.local)
+      const [store, setStore] = createStore({ projects: {}, lastProject: {}, recentlyClosed: {} })
+      const projects = createServerProjects({ scope, store, setStore })
+
+      projects.open("C:\\Users\\demo\\opencode-projects\\kind-tiger")
+      projects.open("C:/Users/demo/opencode-projects/kind-tiger")
+      expect(projects.list()).toHaveLength(1)
+      dispose()
+    })
+  })
+
+  test("remove clears all entries that share a normalized path", () => {
+    createRoot((dispose) => {
+      const [scope] = createSignal(ServerScope.local)
+      const [store, setStore] = createStore({
+        projects: {
+          local: [
+            { worktree: "C:\\Users\\demo\\project", expanded: true },
+            { worktree: "C:/Users/demo/project", expanded: false },
+          ],
+        },
+        lastProject: {},
+        recentlyClosed: {},
+      })
+      const projects = createServerProjects({ scope, store, setStore })
+
+      projects.remove("C:/Users/demo/project")
+      expect(projects.list()).toEqual([])
+      dispose()
+    })
+  })
 })
 
 describe("migrateCanonicalLocalServerState", () => {

@@ -23,8 +23,10 @@ import {
   createDirectorySearch,
   currentPickerSuggestions,
   displayPickerPath,
+  nativePickerPath,
   pickerParent,
   pickerRoot,
+  trimPickerPath,
 } from "./directory-picker-domain"
 import "./dialog-select-directory-v2.css"
 import { DividerV2 } from "@opencode-ai/ui/v2/divider-v2"
@@ -105,30 +107,45 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
   })
   const currentSuggestions = createMemo(() => currentPickerSuggestions(suggestions(), input()))
 
+  async function listDirectory(directory: string) {
+    const absolute = nativePickerPath(trimPickerPath(directory))
+    return sdk.client.file
+      .list({ directory: absolute, path: "" })
+      .then((result) => result.data ?? [])
+      .catch(() => undefined)
+  }
+
   async function load(path: string, generation: number, eager = false) {
     const key = path.replace(/\/+$/, "")
     setError(false)
-    const absolute = absoluteTreePath(root(), key)
-    const existing = listings.get(key)
-    if (existing && !eager) loads.promote(`${generation}:${key}`)
-    const request =
-      existing ??
-      loads.schedule(`${generation}:${key}`, eager ? "background" : "user", () => {
-        if (!activeTreeNavigation(generation, navigation)) return Promise.resolve(undefined)
-        return sdk.client.file
-          .list({ directory: absolute, path: "" })
-          .then((result) => result.data ?? [])
-          .catch(() => undefined)
-      })
-    listings.set(key, request)
-    const nodes = await request
+    const absolute = nativePickerPath(trimPickerPath(absoluteTreePath(root(), key)))
+    let nodes: Array<{ name: string; type: "file" | "directory" }> | undefined
+    if (!key && !eager) {
+      if (!activeTreeNavigation(generation, navigation)) return false
+      nodes = await listDirectory(absolute)
+    } else {
+      const existing = listings.get(key)
+      if (existing && !eager) loads.promote(`${generation}:${key}`)
+      const request =
+        existing ??
+        loads.schedule(`${generation}:${key}`, eager ? "background" : "user", () => {
+          if (!activeTreeNavigation(generation, navigation)) return Promise.resolve(undefined)
+          return listDirectory(absolute)
+        })
+      listings.set(key, request)
+      nodes = await request
+    }
     if (!activeTreeNavigation(generation, navigation)) return false
     if (!nodes) {
       listings.delete(key)
       if (!key) setError(true)
       return false
     }
-    tree?.batch(policy.entries(key, nodes).map((item) => ({ type: "add", path: item })))
+    try {
+      tree?.batch(policy.entries(key, nodes).map((item) => ({ type: "add", path: item })))
+    } catch {
+      return false
+    }
     if (!eager && advanceTreePreload(advanced, key)) {
       for (const directory of preloadTreeDirectories(key, nodes)) void load(directory, generation, true)
     }
@@ -149,10 +166,13 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
     listings.clear()
     advanced.clear()
     tree?.resetPaths([])
-    const valid = await load("", token)
-    if (!activeTreeNavigation(token, navigation)) return
-    setRootValid(valid)
-    setLoading(false)
+    try {
+      const valid = await load("", token)
+      if (!activeTreeNavigation(token, navigation)) return
+      setRootValid(valid)
+    } finally {
+      setLoading(false)
+    }
   }
 
   function complete() {
@@ -215,6 +235,16 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
     dialog.close()
   }
 
+  async function resolveStartPath() {
+    const current = start()
+    if (current) return current
+    const data = await sdk.client.path
+      .get()
+      .then((result) => result.data)
+      .catch(() => undefined)
+    return data?.home || data?.directory || data?.worktree
+  }
+
   onMount(() => {
     const closeSuggestions = (event: PointerEvent) => {
       if (pathArea?.contains(event.target as Node)) return
@@ -253,9 +283,14 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
         setSelected(path ? (policy.selection(root(), path) ?? "") : "")
       },
     })
-    if (!container) return
-    tree.render({ containerWrapper: container })
-    tree.getFileTreeContainer()?.classList.add("directory-picker-v2-tree")
+    if (container) {
+      tree.render({ containerWrapper: container })
+      tree.getFileTreeContainer()?.classList.add("directory-picker-v2-tree")
+    }
+    void (async () => {
+      const path = await resolveStartPath()
+      if (path && !root()) await navigate(path)
+    })()
   })
 
   createEffect(() => {

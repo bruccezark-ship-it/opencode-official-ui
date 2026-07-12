@@ -18,6 +18,10 @@ describe("normalizeDevPreviewUrl", () => {
     expect(normalizeDevPreviewUrl("http://192.168.1.8:5173/")).toBe("http://192.168.1.8:5173/")
   })
 
+  test("accepts public network urls", () => {
+    expect(normalizeDevPreviewUrl("http://203.0.113.5:5173/")).toBe("http://203.0.113.5:5173/")
+  })
+
   test("rejects opencode server port", () => {
     expect(normalizeDevPreviewUrl("http://localhost:4096")).toBeUndefined()
   })
@@ -30,6 +34,7 @@ describe("normalizeDevPreviewUrl", () => {
 describe("getServerPreviewHost", () => {
   test("uses server url host when not loopback", () => {
     expect(getServerPreviewHost("http://192.168.1.8:4096")).toBe("192.168.1.8")
+    expect(getServerPreviewHost("http://203.0.113.5:4096")).toBe("203.0.113.5")
   })
 
   test("falls back to configured host for loopback server", () => {
@@ -46,6 +51,23 @@ describe("resolveWorkspacePreviewUrl", () => {
         uiOrigin: "http://localhost:3000",
       }),
     ).toBe("http://192.168.1.8:5173/")
+    expect(
+      resolveWorkspacePreviewUrl({
+        raw: "http://localhost:5173/",
+        serverUrl: "http://203.0.113.5:4096",
+        uiOrigin: "http://localhost:3000",
+      }),
+    ).toBe("http://203.0.113.5:5173/")
+  })
+
+  test("keeps public preview urls", () => {
+    expect(
+      resolveWorkspacePreviewUrl({
+        raw: "http://203.0.113.5:5173/",
+        serverUrl: "http://203.0.113.5:4096",
+        uiOrigin: "http://localhost:3000",
+      }),
+    ).toBe("http://203.0.113.5:5173/")
   })
 
   test("rewrites loopback using configured server host", () => {
@@ -98,5 +120,13 @@ describe("extractDevPreviewUrls", () => {
   Network: http://192.168.1.8:5173/
 `
     expect(latestDevPreviewUrl(text, true)).toBe("http://192.168.1.8:5173/")
+  })
+
+  test("extracts public network urls from vite output", () => {
+    const text = `
+  Local:   http://localhost:5173/
+  Network: http://203.0.113.5:5173/
+`
+    expect(latestDevPreviewUrl(text, true)).toBe("http://203.0.113.5:5173/")
   })
 })
