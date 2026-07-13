@@ -21,6 +21,7 @@ import { registerHomeWorkspace } from "@/pages/home-draft"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts } from "./build-request-parts"
+import { buildPreviewElementPromptPrefix } from "@/pages/session/preview-element-select"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey } from "@/utils/server-scope"
@@ -216,6 +217,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const params = useParams()
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
+
   const pendingKey = (sessionID: string) => ScopedKey.from(sdk().scope, sessionID)
 
   const errorMessage = (err: unknown) => {
@@ -299,7 +301,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     })
     const currentPrompt = submission.prompt
     const context = submission.context
-    const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
+    const previewSelection = params.id ? layout.previewElementSelection(() => params.id).current() : undefined
+    const promptForSend = previewSelection
+      ? currentPrompt.map((part, index) => {
+          if (index === 0 && part.type === "text") {
+            return {
+              ...part,
+              content: `${buildPreviewElementPromptPrefix(previewSelection)}${part.content}`,
+            }
+          }
+          return part
+        })
+      : currentPrompt
+    const text = promptForSend.map((part) => ("content" in part ? part.content : "")).join("")
     const images = input.imageAttachments().slice()
     const mode = input.mode()
 
@@ -454,7 +468,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: currentPrompt,
+      prompt: promptForSend,
       context,
       agent,
       model,
@@ -465,6 +479,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       submission.clear()
       input.setMode("normal")
       input.setPopover(null)
+      if (params.id) layout.previewElementSelection(() => params.id).clear()
     }
 
     const restoreInput = () => {

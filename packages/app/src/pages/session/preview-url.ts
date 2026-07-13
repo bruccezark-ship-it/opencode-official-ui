@@ -1,4 +1,38 @@
-import { getConfiguredServerHost, getServerPreviewHost } from "@/utils/dev-preview-url"
+import {
+  getConfiguredServerHost,
+  getServerPreviewHost,
+  isBlockedWorkspacePreviewUrl,
+} from "@/utils/dev-preview-url"
+
+export const PREVIEW_PROXY_PATH = "/__opencode_preview__"
+
+export function unwrapPreviewProxyUrl(input: string) {
+  try {
+    const parsed = new URL(input, "http://localhost")
+    if (!parsed.pathname.startsWith(PREVIEW_PROXY_PATH)) return input
+
+    const rest = parsed.pathname.slice(PREVIEW_PROXY_PATH.length)
+    const parts = rest.split("/").filter(Boolean)
+    if (parts.length < 2) return input
+
+    const host = decodeURIComponent(parts[0])
+    const port = parts[1]
+    const path = parts.length > 2 ? `/${parts.slice(2).join("/")}` : "/"
+    const numericPort = Number(port)
+    const origin =
+      numericPort === 80 || numericPort === 443 ? `http://${host}` : `http://${host}:${port}`
+    return `${origin}${path}${parsed.search}${parsed.hash}`
+  } catch {
+    return input
+  }
+}
+
+export function sanitizePreviewUrl(input: string) {
+  const value = unwrapPreviewProxyUrl(input.trim())
+  if (!value) return ""
+  if (isBlockedWorkspacePreviewUrl(value)) return ""
+  return value
+}
 
 export type PackageJson = {
   scripts?: Record<string, string>

@@ -1,5 +1,6 @@
 import { useFilteredList } from "@opencode-ai/ui/hooks"
 import { useSpring } from "@opencode-ai/ui/motion-spring"
+import { useParams } from "@solidjs/router"
 import {
   createEffect,
   on,
@@ -38,6 +39,8 @@ import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { KeybindV2 } from "@opencode-ai/ui/v2/keybind-v2"
 import { MenuV2 } from "@opencode-ai/ui/v2/menu-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
+import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
+import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { Select } from "@opencode-ai/ui/select"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
@@ -46,6 +49,7 @@ import { useCommand } from "@/context/command"
 import { Persist, persisted } from "@/utils/persist"
 import { usePermission } from "@/context/permission"
 import { useLanguage } from "@/context/language"
+import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { createTextFragment, getCursorPosition, setCursorPosition, setRangeEdge } from "./prompt-input/editor-dom"
@@ -63,6 +67,7 @@ import {
 import { createPromptSubmit, type FollowupDraft } from "./prompt-input/submit"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
+import { PreviewElementChip } from "./prompt-input/preview-element-chip"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
@@ -209,6 +214,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const command = useCommand()
   const permission = usePermission()
   const language = useLanguage()
+  const layout = useLayout()
+  const params = useParams<{ id?: string }>()
+  const previewElementSelection = layout.previewElementSelection(() => params.id)
   const platform = usePlatform()
   const tabs = () => props.controls.session.tabs
   let editorRef!: HTMLDivElement
@@ -1560,6 +1568,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 }}
                 t={(key) => language.t(key as Parameters<typeof language.t>[0])}
               />
+              <Show when={previewElementSelection.current()}>
+                {(selection) => (
+                  <div class="px-2 pt-2">
+                    <PreviewElementChip
+                      selection={selection()}
+                      removeLabel={language.t("session.preview.select.remove")}
+                      onRemove={() => previewElementSelection.clear()}
+                    />
+                  </div>
+                )}
+              </Show>
               <PromptImageAttachments
                 attachments={imageAttachments()}
                 onOpen={(attachment) =>
@@ -1757,6 +1776,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               }}
               t={(key) => language.t(key as Parameters<typeof language.t>[0])}
             />
+            <Show when={previewElementSelection.current()}>
+              {(selection) => (
+                <div class="px-2 pt-2">
+                  <PreviewElementChip
+                    selection={selection()}
+                    removeLabel={language.t("session.preview.select.remove")}
+                    onRemove={() => previewElementSelection.clear()}
+                  />
+                </div>
+              )}
+            </Show>
             <PromptImageAttachments
               attachments={imageAttachments()}
               onOpen={(attachment) =>

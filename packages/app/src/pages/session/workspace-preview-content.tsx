@@ -1,8 +1,9 @@
-import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show, untrack, on } from "solid-js"
+import { createStore, produce } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
+import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { Icon } from "@opencode-ai/ui/v2/icon"
 import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
@@ -13,27 +14,10 @@ import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
-import { useLocal } from "@/context/local"
-
-import { sendFollowupDraft } from "@/components/prompt-input/submit"
-
-import type { ImageAttachmentPart } from "@/context/prompt"
 
 import { showToast } from "@/utils/toast"
 import { formatServerError } from "@/utils/server-errors"
 import { getConfiguredServerHost, resolveWorkspacePreviewUrl } from "@/utils/dev-preview-url"
-
-import { uuid } from "@/utils/uuid"
-
-import {
-
-  previewPhaseMessageKey,
-
-  resolvePreviewStartPlan,
-
-  type PreviewRunPhase,
-
-} from "@/pages/session/preview-project"
 
 import { ensurePreviewDevServer, stopPreviewDevServer, type PreviewStartError } from "@/pages/session/preview-runner"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -52,32 +36,98 @@ import {
 
   resolvePreviewTarget,
 
+  sanitizePreviewUrl,
+
 } from "@/pages/session/preview-url"
 
-import { PreviewCaptureOverlay } from "@/pages/session/preview-capture-overlay"
-
-import { savePreviewAttachmentsToHost, resolvePreviewAttachmentWebPath } from "@/pages/session/preview-attachments"
+import {
+  previewPhaseMessageKey,
+  resolvePreviewStartPlan,
+  type PreviewRunPhase,
+} from "@/pages/session/preview-project"
 
 import {
-  buildPreviewMagicPrompt,
-  compositePreviewScreenshot,
-  computeSelectionBounds,
-  compressPreviewImage,
-  fullPreviewCaptureRect,
-  PREVIEW_MAGIC_COLORS,
-  PREVIEW_OUTLINE_MESSAGE,
-  PREVIEW_PARENT_READY,
-  requestPreviewLocation,
-  requestProxyPreviewCapture,
-  resolveEffectivePreviewUrl,
+  initGitRepository,
+  listGitVersions,
+  resetGitVersion,
+  type GitVersionEntry,
+} from "@/pages/session/preview-git-versions"
+import { PreviewVersionManager } from "@/pages/session/preview-version-manager"
+import {
+  PREVIEW_SELECT_CHOOSE_LAYER,
+  PREVIEW_SELECT_DISABLE,
+  PREVIEW_SELECT_ELEMENT,
+  PREVIEW_SELECT_ENABLE,
+  PREVIEW_SELECT_LAYERS,
+  PREVIEW_SELECT_PING,
+  PREVIEW_SELECT_READY,
   resolvePreviewSourceFiles,
-  sanitizePreviewUrl,
-  selectionCenter,
-  type PreviewCaptureResultPayload,
-  type PreviewMagicColorId,
-  type PreviewMark,
-  type PreviewOutlinePayload,
-} from "@/pages/session/preview-inspector"
+  resolveSelectionSourceFiles,
+  type PreviewElementInfo,
+  type PreviewElementSelection,
+} from "@/pages/session/preview-element-select"
+import { canSupportPreviewSelect, ensurePreviewSelectDeployed } from "@/pages/session/preview-select-deploy"
+import { normalizeDeployDirectory } from "@/pages/session/preview-write-host-files"
+import { PreviewSelectLayerPicker } from "@/pages/session/preview-select-layer-picker"
+
+const PREVIEW_SELECT_READY_TIMEOUT_MS = 8_000
+const PREVIEW_SELECT_READY_RETRY_MS = 1_500
+
+function waitForPreviewSelectReady(input: {
+  frame: HTMLIFrameElement | undefined
+  timeoutMs?: number
+}) {
+  const frame = input.frame
+  if (!frame?.contentWindow) return Promise.resolve(false)
+
+  return new Promise<boolean>((resolve) => {
+    let done = false
+    let pingTimer: ReturnType<typeof setInterval> | undefined
+
+    const finish = (value: boolean) => {
+      if (done) return
+      done = true
+      window.removeEventListener("message", onMessage)
+      clearTimeout(timer)
+      if (pingTimer) clearInterval(pingTimer)
+      resolve(value)
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return
+      const data = event.data
+      if (!data || typeof data !== "object") return
+      if (data.type !== PREVIEW_SELECT_READY) return
+      finish(true)
+    }
+
+    const ping = () => {
+      try {
+        frame.contentWindow?.postMessage({ type: PREVIEW_SELECT_PING }, "*")
+      } catch {
+        // ignore cross-origin access errors until the frame is ready
+      }
+    }
+
+    window.addEventListener("message", onMessage)
+    const timer = setTimeout(() => finish(false), input.timeoutMs ?? PREVIEW_SELECT_READY_TIMEOUT_MS)
+    ping()
+    pingTimer = setInterval(ping, 250)
+  })
+}
+
+function waitForIframeLoad(frame: HTMLIFrameElement | undefined) {
+  if (!frame) return Promise.resolve()
+  if (frame.contentDocument?.readyState === "complete") return Promise.resolve()
+
+  return new Promise<void>((resolve) => {
+    const onLoad = () => {
+      frame.removeEventListener("load", onLoad)
+      resolve()
+    }
+    frame.addEventListener("load", onLoad)
+  })
+}
 
 import { Persist, persisted } from "@/utils/persist"
 
@@ -93,13 +143,23 @@ export function WorkspacePreviewContent(props: {
   const platform = usePlatform()
   const { workspaceKey } = useSessionLayout()
   const params = useParams<{ id?: string }>()
-  const local = useLocal()
   const sync = useSync()
   const serverSync = useServerSync()
 
   const sdk = useSDK()
 
   const serverSDK = useServerSDK()
+
+  const stagedPreview = layout.stagedPreview(() => params.id)
+  const activeStagedPreview = () => stagedPreview.current()
+  const previewSelection = layout.previewElementSelection(() => params.id)
+  const previewSelectMode = layout.previewSelectMode(() => params.id)
+
+  const [pickFromLayers, setPickFromLayers] = createSignal(false)
+  const [layerCandidates, setLayerCandidates] = createSignal<PreviewElementInfo[] | undefined>()
+  const [deployingSelect, setDeployingSelect] = createSignal(false)
+  const [preparingSelect, setPreparingSelect] = createSignal(false)
+  let previewFrame: HTMLIFrameElement | undefined
 
 
 
@@ -139,15 +199,9 @@ export function WorkspacePreviewContent(props: {
 
   const [stopping, setStopping] = createSignal(false)
 
-  const [magicMode, setMagicMode] = createSignal(false)
-  const [magicSending, setMagicSending] = createSignal(false)
-  const [inspectorReady, setInspectorReady] = createSignal(false)
-  const [previewOutline, setPreviewOutline] = createSignal<PreviewOutlinePayload | undefined>()
-  const [livePreviewUrl, setLivePreviewUrl] = createSignal<string | undefined>()
-
-  let previewFrame: HTMLIFrameElement | undefined
-
-
+  const [versionPanelOpen, setVersionPanelOpen] = createSignal(false)
+  const [initializingGit, setInitializingGit] = createSignal(false)
+  const [resettingVersion, setResettingVersion] = createSignal(false)
 
   const readFile = async (path: string) => {
 
@@ -171,36 +225,121 @@ export function WorkspacePreviewContent(props: {
 
   const worktree = createMemo(() => sync().data.path?.worktree ?? sdk().directory)
 
+  const currentProject = createMemo(() => {
+    const root = worktree()
+    return serverSync().data.project.find(
+      (item) => item.worktree === root || item.sandboxes?.some((sandbox) => sandbox === root),
+    )
+  })
+
+  const isGitProject = createMemo(() => currentProject()?.vcs === "git")
+
   const worktreeRootDir = createMemo(() => relativePathFromTo(sdk().directory, worktree()))
 
   const sdkPackagePath = createMemo(() => packagePathFromWorktree(worktree(), sdk().directory))
 
 
 
+  const isSdkWorktree = () =>
+    normalizeDeployDirectory(worktree()) === normalizeDeployDirectory(sdk().directory)
+
   const readWorktreeFile = async (path: string) => {
+    if (isSdkWorktree()) return readFile(path)
 
-    const root = worktree()
-
-    if (root === sdk().directory) return readFile(path)
-
-    const result = await sdk().client.file.read({ directory: root, path })
+    const result = await sdk().client.file.read({ directory: worktree(), path })
 
     return fileText(result.data)
-
   }
 
-
-
   const listWorktreeFiles = async (path: string) => {
+    if (isSdkWorktree()) return listFiles(path)
 
-    const root = worktree()
-
-    if (root === sdk().directory) return listFiles(path)
-
-    const result = await sdk().client.file.list({ directory: root, path })
+    const result = await sdk().client.file.list({ directory: worktree(), path })
 
     return result.data ?? []
+  }
 
+  const [gitVersions, { refetch: refetchGitVersions }] = createResource(
+    () => (versionPanelOpen() && isGitProject() ? worktree() : undefined),
+    async (directory) =>
+      listGitVersions({
+        client: sdk().client,
+        directory,
+        readFile: readWorktreeFile,
+      }),
+  )
+
+  const initProjectGit = async () => {
+    if (initializingGit()) return
+    setInitializingGit(true)
+    try {
+      const project = await initGitRepository({
+        client: sdk().client,
+        directory: worktree(),
+        initialCommitMessage: language.t("session.preview.versionManager.initialCommit"),
+      })
+      if (project) {
+        serverSync().set(
+          "project",
+          produce((draft) => {
+            const index = draft.findIndex((item) => item.id === project.id)
+            if (index >= 0) draft[index] = { ...draft[index], ...project }
+          }),
+        )
+      }
+      await sdk().client.vcs.get().catch(() => undefined)
+      void refetchGitVersions()
+      showToast({
+        variant: "success",
+        title: language.t("session.preview.versionManager.initSuccess"),
+      })
+    } catch (error) {
+      showToast({
+        variant: "error",
+        title: language.t("common.requestFailed"),
+        description: formatServerError(error, language.t),
+      })
+    } finally {
+      setInitializingGit(false)
+    }
+  }
+
+  const restoreGitVersion = async (entry: GitVersionEntry) => {
+    if (resettingVersion()) return
+    const confirmed = window.confirm(
+      language.t("session.preview.versionManager.resetConfirm", {
+        version: entry.version,
+        summary: entry.subject || language.t("session.preview.versionManager.noSummary"),
+      }),
+    )
+    if (!confirmed) return
+
+    setResettingVersion(true)
+    try {
+      if (stagedPreview.current()) {
+        await exitStagedPreview()
+      }
+      await resetGitVersion({
+        client: sdk().client,
+        directory: worktree(),
+        hash: entry.hash,
+      })
+      refresh()
+      void refetchGitVersions()
+      setVersionPanelOpen(false)
+      showToast({
+        variant: "success",
+        title: language.t("session.preview.versionManager.resetSuccess", { version: entry.version }),
+      })
+    } catch (error) {
+      showToast({
+        variant: "error",
+        title: language.t("common.requestFailed"),
+        description: formatServerError(error, language.t),
+      })
+    } finally {
+      setResettingVersion(false)
+    }
   }
 
 
@@ -400,83 +539,124 @@ export function WorkspacePreviewContent(props: {
 
     const storedUrl = untrack(() => store.previewUrl) || undefined
 
-
-
-    void ensurePreviewDevServer({
-
-      client: sdk().client,
-
-      plan,
-
-      serverUrl: sdk().url,
-
-      directory: sdk().directory,
-
-      ptyId,
-
-      storedUrl,
-
-      signal: abort.signal,
-
-      onPhase: setPhase,
-
-      onPtyId: (next) => {
-
-        if (untrack(() => store.ptyId) !== next) setStore("ptyId", next)
-
-      },
-
-      onResolvedUrl: (url) => {
-
-        if (untrack(() => store.previewUrl) !== url) setStore("previewUrl", url)
-
-      },
-
-      resolvePlanWithPort: (port) => {
-
-        const preview = resolvePreviewTarget({
-
-          kind: structure.kind,
-
-          packageJson: structure.packageJson,
-
-          viteConfig: structure.viteConfig,
-
-          host: previewHost(),
-
-          rootFiles: structure.rootFiles,
-
-        })
-
-        if (!preview) return plan
-
-        return (
-
-          resolvePreviewStartPlan({
-
+    void (async () => {
+      if (canSupportPreviewSelect(structure)) {
+        setPreparingSelect(true)
+        try {
+          const deployed = await ensurePreviewSelectDeployed({
+            client: sdk().client,
+            directory: sdk().directory,
+            worktree: worktree(),
             structure,
+            readFile: readWorktreeFile,
+            serverRunning: false,
+          })
+
+          if (abort.signal.aborted) return
+
+          if (!deployed.ok) {
+            console.error("[session-preview] preview select pre-deploy failed:", deployed.reason, deployed)
+            showToast({
+              variant: "warning",
+              title: language.t("session.preview.select.deployFailed"),
+              description:
+                "message" in deployed && deployed.message
+                  ? deployed.message
+                  : deployed.reason === "picker-unavailable"
+                    ? language.t("session.preview.select.pickerNotLoaded")
+                    : undefined,
+            })
+          } else if (deployed.needsServerRestart && ptyId) {
+            await stopPreviewDevServer({
+              client: sdk().client,
+              ptyId,
+              directory: sdk().directory,
+            })
+            if (untrack(() => store.ptyId)) setStore("ptyId", "")
+          }
+        } catch (error) {
+          console.error("[session-preview] failed to pre-deploy preview select", error)
+        } finally {
+          if (!abort.signal.aborted) setPreparingSelect(false)
+        }
+      }
+
+      if (abort.signal.aborted) return
+
+      const ready = await ensurePreviewDevServer({
+
+        client: sdk().client,
+
+        plan,
+
+        serverUrl: sdk().url,
+
+        directory: sdk().directory,
+
+        ptyId: abort.signal.aborted ? undefined : untrack(() => store.ptyId) || undefined,
+
+        storedUrl,
+
+        signal: abort.signal,
+
+        onPhase: setPhase,
+
+        onPtyId: (next) => {
+
+          if (untrack(() => store.ptyId) !== next) setStore("ptyId", next)
+
+        },
+
+        onResolvedUrl: (url) => {
+
+          if (untrack(() => store.previewUrl) !== url) setStore("previewUrl", url)
+
+        },
+
+        resolvePlanWithPort: (port) => {
+
+          const preview = resolvePreviewTarget({
+
+            kind: structure.kind,
+
+            packageJson: structure.packageJson,
+
+            viteConfig: structure.viteConfig,
 
             host: previewHost(),
 
-            remote: remoteHost(),
+            rootFiles: structure.rootFiles,
 
-            preview: { url: buildPreviewUrl(previewHost(), port), port },
+          })
 
-          }) ?? plan
+          if (!preview) return plan
 
-        )
+          return (
 
-      },
+            resolvePreviewStartPlan({
 
-      onError: setStartError,
+              structure,
 
-    }).then((ready) => {
+              host: previewHost(),
+
+              remote: remoteHost(),
+
+              preview: { url: buildPreviewUrl(previewHost(), port), port },
+
+            }) ?? plan
+
+          )
+
+        },
+
+        onError: setStartError,
+
+      })
 
       if (abort.signal.aborted) return
 
       if (ready) setReloadKey((key) => key + 1)
-
-    })
+    })()
 
 
 
@@ -531,6 +711,18 @@ export function WorkspacePreviewContent(props: {
 
     setReloadKey((key) => key + 1)
 
+  }
+
+  const exitStagedPreview = async () => {
+    const sessionID = params.id
+    if (!sessionID) return
+    try {
+      await sdk().client.v2.session.revert.clear({ sessionID })
+    } catch {
+      // ignore when no staged revert exists
+    }
+    stagedPreview.clear()
+    refresh()
   }
 
 
@@ -588,246 +780,6 @@ export function WorkspacePreviewContent(props: {
     platform.openLink(url)
   }
 
-  const notifyInspector = () => {
-    previewFrame?.contentWindow?.postMessage({ type: PREVIEW_PARENT_READY }, "*")
-  }
-
-  const magicColors = createMemo(() =>
-    PREVIEW_MAGIC_COLORS.map((color) => ({
-      id: color.id,
-      hex: color.hex,
-      label: language.t(`session.preview.magic.color.${color.id}`),
-    })),
-  )
-
-  const requestPreviewCapture = (input: {
-    previewUrl: string
-    bounds: { width: number; height: number }
-    selectionRect?: ReturnType<typeof computeSelectionBounds>
-  }) => {
-    const requestId = uuid()
-    const queryPoint = input.selectionRect ? selectionCenter(input.selectionRect) : undefined
-    return requestProxyPreviewCapture({
-      previewUrl: input.previewUrl,
-      appOrigin: window.location.origin,
-      rect: fullPreviewCaptureRect(input.bounds.width, input.bounds.height),
-      bounds: input.bounds,
-      requestId,
-      queryPoint,
-    })
-  }
-
-  const handleMagicSubmit = async (input: {
-    marks: PreviewMark[]
-    color: string
-    colorId: PreviewMagicColorId
-    prompt: string
-    attachments: ImageAttachmentPart[]
-    bounds: { width: number; height: number }
-  }) => {
-    const sessionID = params.id
-    if (!sessionID) {
-      showToast({
-        title: language.t("session.preview.magic.noSession"),
-        variant: "error",
-      })
-      return
-    }
-
-    const currentAgent = local.agent.current()
-    const currentModel = local.model.current()
-    if (!currentAgent?.name || !currentModel) {
-      showToast({
-        title: language.t("session.preview.magic.noModel"),
-        variant: "error",
-      })
-      return
-    }
-
-    const previewUrl = activeUrl()
-    if (!previewUrl) return
-
-    setMagicSending(true)
-
-    try {
-      const selectionRect = computeSelectionBounds(input.marks, input.bounds)
-      if (!selectionRect) {
-        throw new Error("preview-selection-empty")
-      }
-
-      const outline = previewOutline()
-      const queried = await requestPreviewLocation({ frame: previewFrame })
-      const draftUrl = alignPreviewUrl(draft())
-      const pageUrl = resolveEffectivePreviewUrl({
-        baseUrl: previewUrl,
-        outlineUrl: queried?.url ?? outline?.url ?? (draftUrl !== previewUrl ? draftUrl : undefined),
-        pathname: queried?.pathname ?? outline?.pathname,
-      })
-
-      const result = await requestPreviewCapture({
-        previewUrl: pageUrl,
-        bounds: input.bounds,
-        selectionRect,
-      })
-      if (!result.dataUrl) {
-        throw new Error(result.error || "preview-capture-empty")
-      }
-
-      const resolvedUrl = resolveEffectivePreviewUrl({
-        baseUrl: previewUrl,
-        outlineUrl: queried?.url ?? outline?.url ?? (draftUrl !== previewUrl ? draftUrl : undefined),
-        captureUrl: result.url,
-        pathname: result.pathname ?? queried?.pathname ?? outline?.pathname,
-      })
-      const markedDataUrl = await compositePreviewScreenshot({
-        baseDataUrl: result.dataUrl,
-        marks: input.marks,
-        width: input.bounds.width,
-        height: input.bounds.height,
-        crop: selectionRect,
-      })
-      const dataUrl = await compressPreviewImage(markedDataUrl)
-
-      const structure = projectStructure()
-      const sourceFiles = structure ? resolvePreviewSourceFiles({ url: resolvedUrl, structure }) : []
-      const selectColorLabel = language.t(`session.preview.magic.color.${input.colorId}`)
-
-      let savedAttachments = input.attachments
-      if (input.attachments.length > 0) {
-        const projectRelativeDir =
-          structure?.packagePath || structure?.rootDir
-            ? (structure.packagePath || structure.rootDir).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
-            : undefined
-        savedAttachments = await savePreviewAttachmentsToHost({
-          client: sdk().client,
-          directory: sdk().directory,
-          projectRoot: worktree(),
-          projectRelativeDir,
-          structure: structure ?? undefined,
-          targetElement: result.targetElement,
-          attachments: input.attachments,
-        })
-      }
-
-      const text = buildPreviewMagicPrompt({
-        userPrompt: input.prompt,
-        previewUrl: resolvedUrl,
-        sourceFiles,
-        selectColorLabel,
-        selectionRect,
-        targetElement: result.targetElement,
-        outline: result.outline ?? previewOutline(),
-        referenceAttachments: savedAttachments.map((item) => ({
-          filename: item.filename,
-          path: item.sourcePath,
-          webPath: item.sourcePath ? resolvePreviewAttachmentWebPath(item.sourcePath) : undefined,
-        })),
-      })
-
-      const screenshot: ImageAttachmentPart = {
-        type: "image",
-        id: uuid(),
-        filename: "preview-marked.jpg",
-        mime: "image/jpeg",
-        dataUrl,
-      }
-
-      const context = [
-        ...sourceFiles.slice(0, 3).map((path) => ({
-          key: `file:${path}`,
-          type: "file" as const,
-          path,
-          preview: language.t("session.preview.magic.sourceFile", { path }),
-        })),
-        ...savedAttachments.flatMap((attachment) => {
-          const path = attachment.sourcePath
-          if (!path) return []
-          return [
-            {
-              key: `file:${path}`,
-              type: "file" as const,
-              path,
-              preview: language.t("session.preview.magic.savedAttachment", {
-                path,
-                filename: attachment.filename,
-              }),
-            },
-          ]
-        }),
-      ]
-
-      const ok = await sendFollowupDraft({
-        client: sdk().client,
-        sync: sync(),
-        serverSync: serverSync(),
-        draft: {
-          sessionID,
-          sessionDirectory: sdk().directory,
-          prompt: [
-            { type: "text", content: text, start: 0, end: text.length },
-            screenshot,
-            ...savedAttachments,
-          ],
-          context,
-          agent: currentAgent.name,
-          model: {
-            providerID: currentModel.provider.id,
-            modelID: currentModel.id,
-          },
-          variant: local.model.variant.current(),
-          textMetadata: {
-            "select-color": input.color,
-            "select-bounds": selectionRect,
-          },
-        },
-        optimisticBusy: true,
-      })
-
-      if (!ok) {
-        showToast({
-          title: language.t("session.preview.magic.sendFailed"),
-          description: language.t("session.preview.magic.sendFailed.description"),
-          variant: "error",
-        })
-        return
-      }
-
-      showToast({
-        title: language.t("session.preview.magic.sent"),
-      })
-      exitMagicMode()
-    } catch (error) {
-      const message = formatServerError(error, language.t)
-      const captureFailed =
-        message.includes("preview-capture") ||
-        message.includes("preview-selection") ||
-        message.includes("screenshot") ||
-        message.includes("Preview unavailable")
-      const attachmentSaveFailed =
-        message.includes("无法写入文件") ||
-        message.includes("无法上传生成文件") ||
-        message.includes("无法在 opencode serve 上准备写入目录") ||
-        message.includes("写入文件超时")
-      showToast({
-        title: language.t(
-          captureFailed
-            ? "session.preview.magic.captureFailed"
-            : attachmentSaveFailed
-              ? "session.preview.magic.attachmentSaveFailed"
-              : "session.preview.magic.sendFailed",
-        ),
-        description: captureFailed
-          ? language.t("session.preview.magic.captureFailed.description")
-          : attachmentSaveFailed
-            ? language.t("session.preview.magic.attachmentSaveFailed.description")
-            : message || language.t("session.preview.magic.sendFailed.description"),
-        variant: "error",
-      })
-    } finally {
-      setMagicSending(false)
-    }
-  }
-
   const statusKey = createMemo(() => previewPhaseMessageKey(phase()))
 
   const showIframe = createMemo(() => {
@@ -838,57 +790,184 @@ export function WorkspacePreviewContent(props: {
       Boolean(store.override) ||
       Boolean(detected && !props.detectedManual?.() && !store.previewUrl && !autoStart())
     if (external) return reachable() === true
+    if (previewSelectMode.active() || deployingSelect()) return phase() === "ready"
     return phase() === "ready"
   })
 
-  const iframeSrc = createMemo(() => activeUrl())
-
-  const exitMagicMode = () => {
-    setMagicMode(false)
+  const notifyPicker = () => {
+    if (!previewSelectMode.active()) return
+    const frame = previewFrame?.contentWindow
+    if (!frame) return
+    frame.postMessage({ type: PREVIEW_SELECT_ENABLE, pickFromLayers: pickFromLayers() }, "*")
   }
 
-  const enterMagicMode = () => {
-    setMagicMode(true)
+  const reloadPreviewFrame = async () => {
+    setReloadKey((key) => key + 1)
+    await waitForIframeLoad(previewFrame)
   }
 
-  const showStatusBar = createMemo(
+  const activatePicker = async () => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      notifyPicker()
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+  }
 
-    () => !showIframe() && (Boolean(statusKey()) || (!autoStart() && phase() === "idle" && Boolean(startPlan()))),
+  const exitSelectMode = () => {
+    previewFrame?.contentWindow?.postMessage({ type: PREVIEW_SELECT_DISABLE }, "*")
+    previewSelectMode.set(false)
+    setLayerCandidates(undefined)
+  }
 
+  const enterSelectMode = async () => {
+    if ((!showIframe() && !activeUrl()) || deployingSelect()) return
+    const structure = projectStructure()
+    if (!canSupportPreviewSelect(structure)) {
+      showToast({
+        variant: "error",
+        title: language.t("session.preview.select.unavailable"),
+      })
+      return
+    }
+
+    setDeployingSelect(true)
+    let enabled = false
+    try {
+      const serverRunning = Boolean(store.ptyId) && phase() === "ready"
+      const deployed = await ensurePreviewSelectDeployed({
+        client: sdk().client,
+        directory: sdk().directory,
+        worktree: worktree(),
+        structure: structure!,
+        readFile: readWorktreeFile,
+        serverRunning,
+      })
+
+      if (!deployed.ok) {
+        const title =
+          deployed.reason === "missing-entry"
+            ? language.t("session.preview.select.missingEntry")
+            : deployed.reason === "unsupported"
+              ? language.t("session.preview.select.unavailable")
+              : language.t("session.preview.select.deployFailed")
+        showToast({
+          variant: "error",
+          title,
+          description:
+            "message" in deployed && deployed.message
+              ? deployed.message
+              : deployed.reason === "picker-unavailable"
+                ? language.t("session.preview.select.pickerNotLoaded")
+                : undefined,
+        })
+        return
+      }
+
+      let ready = false
+      if (deployed.refreshed) {
+        await reloadPreviewFrame()
+      } else {
+        // Picker may have been injected before server start; ensure iframe picked it up.
+        ready = await waitForPreviewSelectReady({
+          frame: previewFrame,
+          timeoutMs: PREVIEW_SELECT_READY_RETRY_MS,
+        })
+        if (!ready) await reloadPreviewFrame()
+      }
+
+      if (!ready) {
+        ready = await waitForPreviewSelectReady({
+          frame: previewFrame,
+          timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
+        })
+      }
+
+      if (!ready) {
+        await reloadPreviewFrame()
+        ready = await waitForPreviewSelectReady({
+          frame: previewFrame,
+          timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
+        })
+      }
+
+      if (!ready) {
+        showToast({
+          variant: "error",
+          title: language.t("session.preview.select.deployFailed"),
+          description: language.t("session.preview.select.pickerNotLoaded"),
+        })
+        return
+      }
+
+      previewSelectMode.set(true)
+      enabled = true
+      await activatePicker()
+    } finally {
+      setDeployingSelect(false)
+      if (!enabled) exitSelectMode()
+    }
+  }
+
+  const applyElementSelection = (element: PreviewElementInfo, pathname: string) => {
+    const sessionID = params.id
+    const url = activeUrl()
+    const structure = projectStructure()
+    if (!sessionID || !url) return
+
+    const fallback = structure ? resolvePreviewSourceFiles({ url, structure }) : []
+    const sourceFiles =
+      structure && element.source?.file
+        ? resolveSelectionSourceFiles({ structure, element, fallbackFiles: fallback })
+        : fallback
+
+    const selection: PreviewElementSelection = {
+      element,
+      previewUrl: url,
+      pathname,
+      sourceFiles,
+    }
+
+    previewSelection.set(selection)
+    exitSelectMode()
+    requestAnimationFrame(() => {
+      const editor = document.querySelector('[data-component="prompt-input"]') as HTMLElement | null
+      editor?.focus()
+    })
+  }
+
+  const chooseLayer = (layer: PreviewElementInfo) => {
+    previewFrame?.contentWindow?.postMessage(
+      { type: PREVIEW_SELECT_CHOOSE_LAYER, selector: layer.selector },
+      "*",
+    )
+    setLayerCandidates(undefined)
+  }
+
+  createEffect(
+    on(activeUrl, (url, prev) => {
+      if (prev !== undefined && url !== prev) exitSelectMode()
+    }),
   )
 
-  const canStopServer = createMemo(() => {
-
-    if (store.override || !startPlan()) return false
-
-    if (store.ptyId) return true
-
-    const current = phase()
-
-    return current === "starting" || current === "waiting" || current === "ready"
-
+  createEffect(() => {
+    if (!previewSelectMode.active()) return
+    pickFromLayers()
+    queueMicrotask(() => notifyPicker())
   })
 
-
-
-  createEffect(() => {
-    activeUrl()
-    setMagicMode(false)
-    setInspectorReady(false)
-    setPreviewOutline(undefined)
-  })
-
-  createEffect(() => {
-    activeUrl()
-    reloadKey()
-    if (!showIframe()) return
-
+  onMount(() => {
     const onMessage = (event: MessageEvent) => {
+      if (event.source !== previewFrame?.contentWindow) return
       const data = event.data
       if (!data || typeof data !== "object") return
-      if (data.type === PREVIEW_OUTLINE_MESSAGE) {
-        setInspectorReady(true)
-        setPreviewOutline(data as PreviewOutlinePayload)
+
+      if (data.type === PREVIEW_SELECT_ELEMENT && data.element) {
+        applyElementSelection(data.element as PreviewElementInfo, String(data.pathname ?? "/"))
+        return
+      }
+
+      if (data.type === PREVIEW_SELECT_LAYERS && Array.isArray(data.layers)) {
+        setLayerCandidates(data.layers as PreviewElementInfo[])
       }
     }
 
@@ -896,9 +975,43 @@ export function WorkspacePreviewContent(props: {
     onCleanup(() => window.removeEventListener("message", onMessage))
   })
 
+  const showStatusBar = createMemo(
+    () => !showIframe() && (Boolean(statusKey()) || (!autoStart() && phase() === "idle" && Boolean(startPlan()))),
+  )
+
+  const canStopServer = createMemo(() => {
+    if (store.override || !startPlan()) return false
+    if (store.ptyId) return true
+    const current = phase()
+    return current === "starting" || current === "waiting" || current === "ready"
+  })
+
+  createEffect(
+    on(
+      () => stagedPreview.refreshToken(),
+      (token, prev) => {
+        if (token === prev || token === 0) return
+        refresh()
+      },
+    ),
+  )
+
   return (
 
     <div class="flex flex-col h-full overflow-hidden">
+
+      <Show when={activeStagedPreview()}>
+        {(preview) => (
+          <div class="shrink-0 flex items-center justify-between gap-2 border-b border-border-weaker-base bg-v2-background-bg-subtle px-3 py-2">
+            <span class="text-12-regular text-text-strong">
+              {language.t("session.turnVersion.previewBanner", { version: preview().version })}
+            </span>
+            <ButtonV2 variant="outline" size="small" onClick={() => void exitStagedPreview()}>
+              {language.t("session.turnVersion.exitPreview")}
+            </ButtonV2>
+          </div>
+        )}
+      </Show>
 
       <div class="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border-weaker-base bg-background-base">
 
@@ -974,6 +1087,36 @@ export function WorkspacePreviewContent(props: {
 
         </Show>
 
+        <PreviewVersionManager
+          isGit={isGitProject}
+          loading={() => gitVersions.loading}
+          initializing={initializingGit}
+          resetting={resettingVersion}
+          versions={() => gitVersions() ?? []}
+          open={versionPanelOpen}
+          onOpenChange={setVersionPanelOpen}
+          onInitGit={() => void initProjectGit()}
+          onRefresh={() => void refetchGitVersions()}
+          onSelectVersion={(entry) => void restoreGitVersion(entry)}
+        />
+
+        <Show when={showIframe()}>
+          <TooltipV2 value={language.t("session.preview.select")}>
+            <IconButtonV2
+              variant={previewSelectMode.active() ? "contrast" : "ghost"}
+              size="small"
+              icon={<Icon name="edit" />}
+              aria-label={language.t("session.preview.select")}
+              aria-pressed={previewSelectMode.active()}
+              disabled={deployingSelect() || preparingSelect()}
+              onClick={() => {
+                if (previewSelectMode.active()) exitSelectMode()
+                else void enterSelectMode()
+              }}
+            />
+          </TooltipV2>
+        </Show>
+
         <TooltipV2 value={language.t("session.preview.refresh")}>
 
           <IconButtonV2
@@ -1014,22 +1157,6 @@ export function WorkspacePreviewContent(props: {
 
           </TooltipV2>
 
-        </Show>
-
-        <Show when={showIframe()}>
-          <TooltipV2 value={language.t("session.preview.magic")}>
-            <IconButtonV2
-              variant={magicMode() ? "contrast" : "ghost"}
-              size="small"
-              icon={<Icon name="magic" />}
-              aria-label={language.t("session.preview.magic")}
-              aria-pressed={magicMode()}
-              onClick={() => {
-                if (magicMode()) exitMagicMode()
-                else enterMagicMode()
-              }}
-            />
-          </TooltipV2>
         </Show>
 
         <TooltipV2 value={language.t("session.preview.openExternal")}>
@@ -1161,52 +1288,46 @@ export function WorkspacePreviewContent(props: {
               <Show when={showIframe()}>
 
                 <div class="relative flex-1 min-h-0 w-full">
+                  <Show when={previewSelectMode.active()}>
+                    <div class="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 border-b border-border-weaker-base bg-v2-background-bg-subtle px-3 py-2">
+                      <span class="text-12-regular text-text-strong">{language.t("session.preview.select.hint")}</span>
+                      <label class="flex items-center gap-1.5 text-11-regular text-text-weak cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={pickFromLayers()}
+                          onChange={(event) => setPickFromLayers(event.currentTarget.checked)}
+                        />
+                        {language.t("session.preview.select.pickFromLayers")}
+                      </label>
+                      <ButtonV2 variant="outline" size="small" onClick={exitSelectMode}>
+                        {language.t("common.cancel")}
+                      </ButtonV2>
+                    </div>
+                  </Show>
 
                   <iframe
-
-                    ref={previewFrame}
-
+                    ref={(el) => {
+                      previewFrame = el
+                    }}
                     key={`${reloadKey()}:${url()}`}
-
-                    src={iframeSrc()}
-
+                    src={url()}
                     title={language.t("session.tab.preview")}
-
                     class="absolute inset-0 w-full h-full border-0 bg-background-base"
-
                     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-
-                    onLoad={() => notifyInspector()}
-
+                    onLoad={() => notifyPicker()}
                   />
 
-                  <PreviewCaptureOverlay
-                    active={magicMode()}
-                    hint={language.t("session.preview.magic.hint")}
-                    modeRectLabel={language.t("session.preview.magic.modeRect")}
-                    modeFreehandLabel={language.t("session.preview.magic.modeFreehand")}
-                    undoLabel={language.t("session.preview.magic.undo")}
-                    clearLabel={language.t("session.preview.magic.clear")}
-                    colors={magicColors()}
-                    promptPlaceholder={language.t("session.preview.magic.promptPlaceholder")}
-                    promptLabel={language.t("session.preview.magic.promptLabel")}
-                    attachmentLabel={language.t("session.preview.magic.attachmentLabel")}
-                    uploadAttachmentLabel={language.t("session.preview.magic.uploadAttachment")}
-                    removeAttachmentLabel={language.t("session.preview.magic.removeAttachment")}
-                    attachmentLimitLabel={language.t("session.preview.magic.attachmentLimit")}
-                    invalidAttachmentLabel={language.t("session.preview.magic.invalidAttachment")}
-                    selectFirstHint={language.t("session.preview.magic.selectFirstHint")}
-                    submitLabel={
-                      magicSending()
-                        ? language.t("session.preview.magic.sending")
-                        : language.t("session.preview.magic.submit")
-                    }
-                    cancelLabel={language.t("common.cancel")}
-                    sending={magicSending()}
-                    onCancel={exitMagicMode}
-                    onSubmit={(input) => void handleMagicSubmit(input)}
-                  />
-
+                  <Show when={layerCandidates()}>
+                    {(layers) => (
+                      <PreviewSelectLayerPicker
+                        layers={layers()}
+                        title={language.t("session.preview.select.chooseElement")}
+                        cancelLabel={language.t("common.cancel")}
+                        onChoose={chooseLayer}
+                        onCancel={() => setLayerCandidates(undefined)}
+                      />
+                    )}
+                  </Show>
                 </div>
 
               </Show>

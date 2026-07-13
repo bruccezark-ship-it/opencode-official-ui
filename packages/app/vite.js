@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs"
 import solidPlugin from "vite-plugin-solid"
 import tailwindcss from "@tailwindcss/vite"
 import { fileURLToPath } from "url"
-import { createPreviewProxyPlugin } from "./preview-proxy-plugin.js"
-
 const theme = fileURLToPath(new URL("./public/oc-theme-preload.js", import.meta.url))
 
 const channel = (() => {
@@ -46,5 +44,4 @@ export default [
   },
   tailwindcss(),
   solidPlugin(),
-  createPreviewProxyPlugin(),
 ]

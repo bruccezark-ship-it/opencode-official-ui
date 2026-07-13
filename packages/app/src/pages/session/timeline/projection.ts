@@ -14,6 +14,7 @@ export function createTimelineProjection(input: {
   parts: (messageID: string) => Part[]
   status: Accessor<SessionStatus>
   showReasoningSummaries: Accessor<boolean>
+  markedFilter?: Accessor<{ active: boolean; ids: Set<string> }>
 }) {
   const messageByID = createMemo(() => new Map(input.messages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
@@ -48,20 +49,26 @@ export function createTimelineProjection(input: {
   })
   const messageRowMemos = createMemo(
     mapArray(input.userMessages, (userMessage, indexAccessor) =>
-      createMemo((previous: TimelineRow.TimelineRow[] | undefined) =>
-        reuseTimelineRows(
+      createMemo((previous: TimelineRow.TimelineRow[] | undefined) => {
+        const filter = input.markedFilter?.()
+        if (filter?.active && !filter.ids.has(userMessage.id)) return []
+
+        const index = indexAccessor()
+        const messages = input.userMessages()
+        return reuseTimelineRows(
           previous,
           Timeline.constructMessageRows(
             userMessage,
             input.parts,
             assistantMessagesByParent().get(userMessage.id) ?? emptyAssistantMessages,
-            indexAccessor(),
+            index,
             input.showReasoningSummaries(),
             input.status().type,
             activeMessageID() === userMessage.id,
+            messages[index + 1]?.id,
           ),
-        ),
-      ),
+        )
+      }),
     ),
   )
   const rows = createMemo((previous: TimelineRow.TimelineRow[] | undefined) =>

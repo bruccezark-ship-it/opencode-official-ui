@@ -3,12 +3,18 @@ import { formatServerError } from "@/utils/server-errors"
 
 const PREVIEW_WRITE_PTY_TITLE = "__opencode_preview_write__"
 const HOST_BINARY_TEMP_DIR = ".opencode-host-write"
+const HOST_TEXT_TEMP_DIR = ".opencode-preview-select"
 const POLL_INTERVAL_MS = 500
 const MAX_WAIT_MS = 120_000
 const BASE64_CHUNK_SIZE = 1200
+const PTY_MISSING_GRACE_MS = 300
+
+export function normalizeDeployDirectory(path: string) {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "")
+}
 
 function normalizeDeployPath(path: string) {
-  return path.replace(/\\/g, "/")
+  return normalizeDeployDirectory(path)
 }
 
 function normalizeRelativePath(path: string) {
@@ -29,15 +35,15 @@ export function resolveServeProjectRoot(
   return normalizedRoot
 }
 
-async function waitForPtyExit(client: DirectorySDK["client"], ptyId: string) {
+async function waitForPtyExit(client: DirectorySDK["client"], ptyId: string, directory: string) {
   const started = Date.now()
 
   while (Date.now() - started < MAX_WAIT_MS) {
-    const response = await client.pty.get({ ptyID: ptyId }).catch(() => undefined)
+    const response = await client.pty.get({ ptyID: ptyId, directory }).catch(() => undefined)
     const info = response?.data
 
     if (!info) {
-      if (Date.now() - started >= 300) return { exitCode: 0 }
+      if (Date.now() - started >= PTY_MISSING_GRACE_MS) return { exitCode: 0 }
     } else if (info.status === "exited") {
       return { exitCode: info.exitCode ?? 0 }
     }
@@ -45,7 +51,7 @@ async function waitForPtyExit(client: DirectorySDK["client"], ptyId: string) {
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
   }
 
-  await client.pty.remove({ ptyID: ptyId }).catch(() => {})
+  await client.pty.remove({ ptyID: ptyId, directory }).catch(() => {})
   throw new Error("写入文件超时")
 }
 
@@ -70,6 +76,12 @@ function buildBinaryManifest(files: Record<string, string>) {
   )
 }
 
+function buildTextManifest(files: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(files).map(([path, content]) => [normalizeRelativePath(path), utf8ToBase64(content)]),
+  )
+}
+
 function buildRootedScript(projectRoot: string, body: string) {
   return [
     'const fs=require("fs")',
@@ -89,9 +101,10 @@ async function runPtyScript(input: {
   script: string
   errorMessage: string
 }) {
+  const directory = input.directory
   const created = await input.client.pty
     .create({
-      directory: input.directory,
+      directory,
       command: "node",
       args: ["-e", input.script],
       title: PREVIEW_WRITE_PTY_TITLE,
@@ -103,8 +116,8 @@ async function runPtyScript(input: {
   const pty = created?.data
   if (!pty) throw new Error(input.errorMessage)
 
-  const exit = await waitForPtyExit(input.client, pty.id)
-  await input.client.pty.remove({ ptyID: pty.id }).catch(() => {})
+  const exit = await waitForPtyExit(input.client, pty.id, directory)
+  await input.client.pty.remove({ ptyID: pty.id, directory }).catch(() => {})
 
   if (exit.exitCode !== 0 && exit.exitCode !== undefined) {
     throw new Error(`${input.errorMessage} (exit ${exit.exitCode})`)
@@ -119,6 +132,7 @@ async function writeHostManifest(input: {
   manifest: Record<string, string>
   tempDirPrefix: string
   finalizeErrorMessage: string
+  textEncoding?: "utf8" | "binary"
 }) {
   const serveProjectRoot = resolveServeProjectRoot(
     input.directory,
@@ -156,6 +170,7 @@ async function writeHostManifest(input: {
     })
   }
 
+  const writeEncoding = input.textEncoding === "utf8" ? ', "utf8"' : ""
   const finalizeScript = buildRootedScript(
     serveProjectRoot,
     [
@@ -164,7 +179,7 @@ async function writeHostManifest(input: {
       "for (const [rel, encoded] of Object.entries(manifest)) {",
       "  const full=path.join(ROOT, rel)",
       "  fs.mkdirSync(path.dirname(full), { recursive: true })",
-      '  fs.writeFileSync(full, Buffer.from(encoded, "base64"))',
+      `  fs.writeFileSync(full, Buffer.from(encoded, "base64")${writeEncoding})`,
       "}",
       `fs.rmSync(path.join(ROOT, ${JSON.stringify(tempDir)}), { recursive: true, force: true })`,
     ].join(";"),
@@ -193,5 +208,24 @@ export async function writeHostBinaryFiles(input: {
     manifest: buildBinaryManifest(input.files),
     tempDirPrefix: HOST_BINARY_TEMP_DIR,
     finalizeErrorMessage: `无法写入文件 (${Object.keys(input.files).join(", ")})`,
+  })
+}
+
+export async function writeHostTextFiles(input: {
+  client: DirectorySDK["client"]
+  directory: string
+  projectRoot: string
+  projectRelativeDir?: string
+  files: Record<string, string>
+}) {
+  await writeHostManifest({
+    client: input.client,
+    directory: input.directory,
+    projectRoot: input.projectRoot,
+    projectRelativeDir: input.projectRelativeDir,
+    manifest: buildTextManifest(input.files),
+    tempDirPrefix: HOST_TEXT_TEMP_DIR,
+    finalizeErrorMessage: "preview-select-deploy-finalize",
+    textEncoding: "utf8",
   })
 }

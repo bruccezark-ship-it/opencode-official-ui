@@ -1,6 +1,6 @@
 import type { PackageJson } from "./preview-url"
 import { extractPortFromViteConfig, resolvePreviewHost } from "./preview-url"
-import { parseScriptCwd } from "./preview-structure"
+import { joinPath, parseScriptCwd } from "./preview-structure"
 
 export const PREVIEW_PTY_TITLE = "尚网预览"
 export const PREVIEW_START_TIMEOUT_MS = 120_000
@@ -197,6 +197,84 @@ export function usesVite(input: { packageJson?: PackageJson | null; viteConfig?:
 export function usesNext(input: { packageJson?: PackageJson | null; script?: string }) {
   const deps = { ...input.packageJson?.dependencies, ...input.packageJson?.devDependencies }
   return Boolean(deps?.next || input.script?.includes("next"))
+}
+
+export type PreviewSelectDeployStrategy = "static" | "next-app" | "next-pages" | "vite-plugin" | "fallback"
+
+function previewAppRoot(structure: ProjectStructure) {
+  return structure.packagePath || structure.rootDir || ""
+}
+
+export function nextAppLayoutPaths(structure: ProjectStructure) {
+  const root = previewAppRoot(structure)
+  return [
+    joinPath(root, "app/layout.tsx"),
+    joinPath(root, "app/layout.jsx"),
+    joinPath(root, "app/layout.js"),
+    joinPath(root, "src/app/layout.tsx"),
+    joinPath(root, "src/app/layout.jsx"),
+  ]
+}
+
+export function nextPagesDocumentPaths(structure: ProjectStructure) {
+  const root = previewAppRoot(structure)
+  return [
+    joinPath(root, "pages/_document.tsx"),
+    joinPath(root, "pages/_document.jsx"),
+    joinPath(root, "pages/_document.js"),
+    joinPath(root, "src/pages/_document.tsx"),
+    joinPath(root, "src/pages/_document.jsx"),
+  ]
+}
+
+export function viteConfigPaths(structure: ProjectStructure) {
+  const root = previewAppRoot(structure)
+  const paths = [
+    structure.viteConfig,
+    joinPath(root, "vite.config.ts"),
+    joinPath(root, "vite.config.js"),
+    joinPath(root, "vite.config.mjs"),
+    joinPath(root, "vite.config.cjs"),
+    "vite.config.ts",
+    "vite.config.js",
+    "vite.config.mjs",
+    "vite.config.cjs",
+  ].filter(Boolean) as string[]
+
+  const seen = new Set<string>()
+  return paths.filter((path) => {
+    const normalized = path.replace(/\\/g, "/")
+    if (seen.has(normalized)) return false
+    seen.add(normalized)
+    return true
+  })
+}
+
+export async function resolvePreviewSelectDeployStrategy(input: {
+  structure: ProjectStructure
+  readFile: (path: string) => Promise<string | undefined>
+  /** When the dev server is already running, prefer index.html injection over vite-plugin. */
+  serverRunning?: boolean
+}): Promise<PreviewSelectDeployStrategy> {
+  const { structure, readFile } = input
+
+  if (structure.kind === "static") return "static"
+
+  const scripts = structure.packageJson?.scripts ?? {}
+  const scriptName = resolveDevScriptName(scripts)
+  const script = scriptName ? scripts[scriptName] : undefined
+
+  if (usesNext({ packageJson: structure.packageJson, script })) {
+    for (const path of nextAppLayoutPaths(structure)) {
+      if (await readFile(path)) return "next-app"
+    }
+    for (const path of nextPagesDocumentPaths(structure)) {
+      if (await readFile(path)) return "next-pages"
+    }
+  }
+
+  // Vite and other node projects: inject via index.html / layout entry (works before and after dev-server start).
+  return "fallback"
 }
 
 export function buildDevScriptExtraArgs(input: {

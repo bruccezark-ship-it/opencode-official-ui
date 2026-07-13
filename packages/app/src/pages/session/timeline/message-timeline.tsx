@@ -73,6 +73,7 @@ import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
+import { SessionTurnVersionCard } from "./session-turn-version-card"
 import { MessageComment, SummaryDiff, TimelineRow, TimelineRowMap } from "./rows"
 import { filterVirtualIndexes } from "./virtual-items"
 
@@ -81,6 +82,24 @@ const emptyParts: PartType[] = []
 const emptyTools: ToolPart[] = []
 const emptyAssistantMessages: AssistantMessage[] = []
 const idle = { type: "idle" as const }
+
+export type TurnVersionActions = {
+  isMarked: (userMessageID: string) => boolean
+  toggleMark: (userMessageID: string) => void
+  isPreviewingTurn: (userMessageID: string) => boolean
+  isCurrentVersion: (boundaryMessageID?: string) => boolean
+  previewDisabled: () => boolean
+  busy: () => boolean
+  previewVersion: (input: {
+    userMessageID: string
+    boundaryMessageID?: string
+    version: number
+  }) => void | Promise<unknown>
+  restoreVersion: (input: { userMessageID: string; boundaryMessageID?: string }) => void | Promise<unknown>
+  markedFilterActive: () => boolean
+  setMarkedFilterActive: (active: boolean) => void
+  markedList: () => string[]
+}
 
 type FramedTimelineRow = Exclude<TimelineRow.TimelineRow, { _tag: "TurnGap" }>
 type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<TimelineRow.TimelineRow, { _tag: T }>
@@ -236,6 +255,7 @@ function TimelineDiffView(props: { diff: SummaryDiff }) {
 
 export function MessageTimeline(props: {
   actions?: UserActions
+  versionActions?: TurnVersionActions
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
@@ -319,12 +339,21 @@ export function MessageTimeline(props: {
     return language.t("command.session.new")
   })
   const showHeader = createMemo(() => !!(titleValue() || parentID()))
+  const markedFilter = createMemo(() => {
+    const actions = props.versionActions
+    if (!actions) return { active: false, ids: new Set<string>() }
+    return {
+      active: actions.markedFilterActive(),
+      ids: new Set(actions.markedList()),
+    }
+  })
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
     parts: getMsgParts,
     status: sessionStatus,
     showReasoningSummaries: settings.general.showReasoningSummaries,
+    markedFilter,
   })
   const activeMessageID = projection.activeMessageID
   const assistantMessagesByParent = projection.assistantMessagesByParent
@@ -1216,6 +1245,53 @@ export function MessageTimeline(props: {
           </TimelineRowFrame>
         )
       }
+      case "TurnVersion": {
+        const turnVersionRow = row as Accessor<TimelineRowByTag<"TurnVersion">>
+        const versionRow = () => turnVersionRow()
+        const actions = () => props.versionActions
+        return (
+          <TimelineRowFrame row={turnVersionRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5 py-2">
+              <Show when={actions()}>
+                {(versionActions) => (
+                  <SessionTurnVersionCard
+                    title={versionRow().title}
+                    version={versionRow().version}
+                    completedAt={versionRow().completedAt}
+                    marked={versionActions().isMarked(versionRow().userMessageID)}
+                    hasFileChanges={versionRow().hasFileChanges}
+                    previewActive={versionActions().isPreviewingTurn(versionRow().userMessageID)}
+                    disabled={{
+                      preview: versionActions().previewDisabled() || versionActions().busy(),
+                      restore:
+                        versionActions().isCurrentVersion(versionRow().revertTargetMessageID) ||
+                        versionActions().busy(),
+                      mark: versionActions().busy(),
+                    }}
+                    loading={{
+                      restore: versionActions().busy(),
+                    }}
+                    onMark={() => versionActions().toggleMark(versionRow().userMessageID)}
+                    onPreview={() =>
+                      void versionActions().previewVersion({
+                        userMessageID: versionRow().userMessageID,
+                        boundaryMessageID: versionRow().revertTargetMessageID,
+                        version: versionRow().version,
+                      })
+                    }
+                    onRestore={() =>
+                      void versionActions().restoreVersion({
+                        userMessageID: versionRow().userMessageID,
+                        boundaryMessageID: versionRow().revertTargetMessageID,
+                      })
+                    }
+                  />
+                )}
+              </Show>
+            </div>
+          </TimelineRowFrame>
+        )
+      }
       case "Error": {
         const errorRow = row as Accessor<TimelineRowByTag<"Error">>
         return (
@@ -1812,6 +1888,51 @@ export function MessageTimeline(props: {
                 )}
               </Show>
             </div>
+          </div>
+        </Show>
+        <Show when={props.versionActions && props.versionActions.markedList().length > 0}>
+          <div
+            data-component="session-marked-versions-filter"
+            class="sticky z-20 flex flex-wrap items-center gap-2 px-4 pb-2 md:px-5"
+            classList={{
+              "top-12": showHeader(),
+              "top-0": !showHeader(),
+            }}
+          >
+            <ButtonV2
+              variant={props.versionActions!.markedFilterActive() ? "contrast" : "outline"}
+              size="small"
+              onClick={() =>
+                props.versionActions!.setMarkedFilterActive(!props.versionActions!.markedFilterActive())
+              }
+            >
+              {language.t("session.turnVersion.filterMarked")}
+            </ButtonV2>
+            <For each={props.versionActions!.markedList()}>
+              {(userMessageID) => {
+                const label = () => {
+                  const index = props.userMessages.findIndex((item) => item.id === userMessageID)
+                  const message = index >= 0 ? props.userMessages[index] : undefined
+                  const title = message?.summary?.title?.trim()
+                  if (title) return title
+                  return language.t("session.turnVersion.untitled", { version: index + 1 })
+                }
+                return (
+                  <ButtonV2
+                    variant="ghost"
+                    size="small"
+                    class="max-w-[160px] truncate"
+                    onClick={() => {
+                      const index = messageRowIndex().get(userMessageID)
+                      if (index === undefined) return
+                      virtualizer.scrollToIndex(index, { align: "center" })
+                    }}
+                  >
+                    {label()}
+                  </ButtonV2>
+                )
+              }}
+            </For>
           </div>
         </Show>
         <div
