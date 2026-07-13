@@ -156,7 +156,7 @@ export function SessionTodoDock(props: {
               truncate
             />
           </div>
-          <div class="ml-auto">
+          <div class="ml-auto shrink-0">
             <IconButton
               data-action="session-todo-toggle-button"
               data-collapsed={props.collapsed ? "true" : "false"}

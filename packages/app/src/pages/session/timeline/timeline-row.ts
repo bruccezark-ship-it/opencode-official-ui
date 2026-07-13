@@ -39,14 +39,6 @@ export namespace TimelineRow {
   export class Retry extends Data.TaggedClass("Retry")<{
     userMessageID: string
   }> {}
-  export class TurnVersion extends Data.TaggedClass("TurnVersion")<{
-    userMessageID: string
-    title: string
-    version: number
-    completedAt: number
-    revertTargetMessageID?: string
-    hasFileChanges: boolean
-  }> {}
 
   export type TimelineRow =
     | TurnGap
@@ -56,7 +48,6 @@ export namespace TimelineRow {
     | AssistantPart
     | Thinking
     | DiffSummary
-    | TurnVersion
     | Error
     | Retry
 
@@ -76,8 +67,6 @@ export namespace TimelineRow {
         return `thinking:${row.userMessageID}`
       case "DiffSummary":
         return `diff-summary:${row.userMessageID}`
-      case "TurnVersion":
-        return `turn-version:${row.userMessageID}`
       case "Error":
         return `error:${row.userMessageID}`
       case "Retry":

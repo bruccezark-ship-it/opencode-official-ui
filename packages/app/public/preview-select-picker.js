@@ -400,9 +400,14 @@
     return rect.width > 0 && rect.height > 0
   }
 
+  function isLandmark(el) {
+    if (!el || !el.tagName) return false
+    return !!LANDMARK_TAGS[el.tagName.toLowerCase()]
+  }
+
   function isPageShell(el) {
     if (!el || el === document.body || el === document.documentElement) return true
-    if (hasBackgroundImage(el)) return false
+    if (isLandmark(el)) return false
     if (coverageRatio(el) > 0.82) return true
     var id = (el.id || "").toLowerCase()
     if (id === "root" || id === "app" || id === "__next") return coverageRatio(el) > 0.55

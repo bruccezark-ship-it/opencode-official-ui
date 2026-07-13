@@ -153,8 +153,6 @@ export function WorkspacePreviewContent(props: {
 
   const serverSDK = useServerSDK()
 
-  const stagedPreview = layout.stagedPreview(() => params.id)
-  const activeStagedPreview = () => stagedPreview.current()
   const previewSelection = layout.previewElementSelection(() => params.id)
   const previewSelectMode = layout.previewSelectMode(() => params.id)
 
@@ -324,9 +322,6 @@ export function WorkspacePreviewContent(props: {
 
     setResettingVersion(true)
     try {
-      if (stagedPreview.current()) {
-        await exitStagedPreview()
-      }
       await resetGitVersion({
         client: sdk().client,
         directory: worktree(),
@@ -767,20 +762,6 @@ export function WorkspacePreviewContent(props: {
 
   }
 
-  const exitStagedPreview = async () => {
-    const sessionID = params.id
-    if (!sessionID) return
-    try {
-      await sdk().client.v2.session.revert.clear({ sessionID })
-    } catch {
-      // ignore when no staged revert exists
-    }
-    stagedPreview.clear()
-    refresh()
-  }
-
-
-
   const stopServer = async () => {
 
     if (stopping()) return
@@ -1061,32 +1042,9 @@ export function WorkspacePreviewContent(props: {
     return current === "starting" || current === "waiting" || current === "ready"
   })
 
-  createEffect(
-    on(
-      () => stagedPreview.refreshToken(),
-      (token, prev) => {
-        if (token === prev || token === 0) return
-        refresh()
-      },
-    ),
-  )
-
   return (
 
     <div class="flex flex-col h-full overflow-hidden">
-
-      <Show when={activeStagedPreview()}>
-        {(preview) => (
-          <div class="shrink-0 flex items-center justify-between gap-2 border-b border-border-weaker-base bg-v2-background-bg-subtle px-3 py-2">
-            <span class="text-12-regular text-text-strong">
-              {language.t("session.turnVersion.previewBanner", { version: preview().version })}
-            </span>
-            <ButtonV2 variant="outline" size="small" onClick={() => void exitStagedPreview()}>
-              {language.t("session.turnVersion.exitPreview")}
-            </ButtonV2>
-          </div>
-        )}
-      </Show>
 
       <div class="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border-weaker-base bg-background-base">
 

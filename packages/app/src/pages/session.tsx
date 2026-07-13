@@ -9,6 +9,7 @@ import {
   createMemo,
   createEffect,
   createComputed,
+  createSignal,
   on,
   onMount,
   type ParentProps,
@@ -566,6 +567,9 @@ export default function Page() {
 
   let inputRef!: HTMLDivElement
   let promptDock: HTMLDivElement | undefined
+  let splitRef: HTMLDivElement | undefined
+  const [composerInset, setComposerInset] = createSignal(0)
+  const [splitWidth, setSplitWidth] = createSignal(0)
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
   let content: HTMLDivElement | undefined
@@ -1120,58 +1124,6 @@ export default function Page() {
   const reverting = createMemo(() => revertMutation.isPending || restoreMutation.isPending)
   const restoring = createMemo(() => (restoreMutation.isPending ? restoreMutation.variables : undefined))
 
-  const markedVersions = layout.markedVersions(() => params.id)
-  const stagedPreview = layout.stagedPreview(() => params.id)
-
-  const clearStagedPreview = async (sessionID: string) => {
-    try {
-      await sdk().client.v2.session.revert.clear({ sessionID })
-    } catch {
-      // ignore when no staged revert exists
-    }
-    stagedPreview.clear()
-  }
-
-  const previewVersionMutation = useMutation(() => ({
-    mutationFn: async (input: {
-      sessionID: string
-      userMessageID: string
-      boundaryMessageID?: string
-      version: number
-    }) => {
-      if (input.boundaryMessageID) {
-        await sdk().client.v2.session.revert.stage({
-          sessionID: input.sessionID,
-          messageID: input.boundaryMessageID,
-          files: true,
-        })
-      } else {
-        await sdk().client.v2.session.revert.clear({ sessionID: input.sessionID })
-      }
-      stagedPreview.set({
-        userMessageID: input.userMessageID,
-        boundaryMessageID: input.boundaryMessageID,
-        version: input.version,
-      })
-    },
-    onError: fail,
-  }))
-
-  const restoreVersionMutation = useMutation(() => ({
-    mutationFn: async (input: { sessionID: string; boundaryMessageID: string; userMessageID: string }) => {
-      await clearStagedPreview(input.sessionID)
-      await revertMutation.mutateAsync({ sessionID: input.sessionID, messageID: input.boundaryMessageID })
-    },
-    onError: fail,
-  }))
-
-  const versionBusy = createMemo(
-    () =>
-      reverting() ||
-      previewVersionMutation.isPending ||
-      restoreVersionMutation.isPending,
-  )
-
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
     return revertMutation.mutateAsync(input)
@@ -1191,39 +1143,6 @@ export default function Page() {
   })
 
   const actions = { revert }
-
-  const versionActions = {
-    isMarked: (userMessageID: string) => markedVersions.isMarked(userMessageID),
-    toggleMark: (userMessageID: string) => markedVersions.toggle(userMessageID),
-    isPreviewingTurn: (userMessageID: string) => stagedPreview.current()?.userMessageID === userMessageID,
-    isCurrentVersion: (boundaryMessageID?: string) => {
-      if (!boundaryMessageID) return true
-      return revertMessageID() === boundaryMessageID
-    },
-    previewDisabled: () => !isDesktop(),
-    busy: () => versionBusy(),
-    previewVersion: (input: {
-      userMessageID: string
-      boundaryMessageID?: string
-      version: number
-    }) => {
-      const sessionID = params.id
-      if (!sessionID || versionBusy() || !isDesktop()) return
-      return previewVersionMutation.mutateAsync({ sessionID, ...input })
-    },
-    restoreVersion: (input: { userMessageID: string; boundaryMessageID?: string }) => {
-      const sessionID = params.id
-      if (!sessionID || versionBusy() || !input.boundaryMessageID) return
-      return restoreVersionMutation.mutateAsync({
-        sessionID,
-        userMessageID: input.userMessageID,
-        boundaryMessageID: input.boundaryMessageID,
-      })
-    },
-    markedFilterActive: markedVersions.filterActive,
-    setMarkedFilterActive: markedVersions.setFilterActive,
-    markedList: markedVersions.list,
-  }
 
   createEffect(() => {
     const sessionID = params.id
@@ -1255,11 +1174,19 @@ export default function Page() {
         : false
 
       dockHeight = next
+      setComposerInset(next)
 
       if (stick) scrollToEnd()
 
       if (el) scheduleScrollState(el)
       fill()
+    },
+  )
+
+  createResizeObserver(
+    () => splitRef,
+    ({ width }) => {
+      setSplitWidth(Math.floor(width))
     },
   )
 
@@ -1402,7 +1329,6 @@ export default function Page() {
             {(_id) => (
               <MessageTimeline
                 actions={actions}
-                versionActions={versionActions}
                 scroll={ui.scroll}
                 onResumeScroll={resumeScroll}
                 setScrollRef={setScrollRef}
@@ -1417,6 +1343,7 @@ export default function Page() {
                   !location.hash && !store.messageId && !ui.pendingMessage && !autoScroll.userScrolled()
                 }
                 centered={centered()}
+                composerInset={composerInset()}
                 setContentRef={(el) => {
                   content = el
                   autoScroll.contentRef(el)
@@ -1454,8 +1381,8 @@ export default function Page() {
           "gap-2 p-2": settings.general.newLayoutDesigns(),
         }}
       >
-        <div class="flex-1 min-h-0 flex min-w-0">
-          <div class="relative flex flex-col min-h-0 h-full flex-1 min-w-0">
+        <div ref={splitRef} class="flex-1 min-h-0 flex min-w-0">
+          <div class="relative flex flex-col min-h-0 h-full min-w-0 flex-1 basis-[380px]">
             {settings.general.newLayoutDesigns() ? (
               <Show when={sessionPanelKey()} keyed>
                 {(_) => (
@@ -1470,7 +1397,7 @@ export default function Page() {
               </SessionPanelFrame>
             )}
           </div>
-          <WorkspacePreviewPanel />
+          <WorkspacePreviewPanel splitWidth={splitWidth()} />
         </div>
       </div>
     </SessionRouteFrame>

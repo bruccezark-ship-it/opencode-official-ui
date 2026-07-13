@@ -26,14 +26,6 @@ export type TimelineRowMap = {
   Thinking: { userMessageID: string; reasoningHeading?: string }
   Retry: { userMessageID: string }
   DiffSummary: { userMessageID: string; diffs: SummaryDiff[] }
-  TurnVersion: {
-    userMessageID: string
-    title: string
-    version: number
-    completedAt: number
-    revertTargetMessageID?: string
-    hasFileChanges: boolean
-  }
   Error: { userMessageID: string; text: string }
 }
 
@@ -46,7 +38,6 @@ export namespace Timeline {
     showReasoning: boolean,
     status: SessionStatus["type"],
     isActive: boolean,
-    nextUserMessageID?: string,
   ) {
     const rows: TimelineRow.TimelineRow[] = []
 
@@ -173,36 +164,7 @@ export namespace Timeline {
       )
     }
 
-    const completedAt = assistantMessages.reduce<number | undefined>((max, item) => {
-      const completed = item.time.completed
-      if (typeof completed !== "number") return max
-      if (max === undefined) return completed
-      return Math.max(max, completed)
-    }, undefined)
-
-    if (!isActive && status !== "retry" && typeof completedAt === "number") {
-      rows.push(
-        new TimelineRow.TurnVersion({
-          userMessageID: userMessage.id,
-          title: turnTitle(userMessage, getMessageParts),
-          version: index + 1,
-          completedAt,
-          revertTargetMessageID: nextUserMessageID,
-          hasFileChanges: diffs.length > 0,
-        }),
-      )
-    }
-
     return rows
-  }
-
-  function turnTitle(userMessage: UserMessage, getMessageParts: (messageID: string) => Part[]) {
-    const summary = userMessage.summary?.title?.trim()
-    if (summary) return summary
-
-    const part = getMessageParts(userMessage.id).find((item) => item.type === "text" && item.text?.trim())
-    if (!part || part.type !== "text") return ""
-    return part.text.trim().slice(0, 60)
   }
 
   function isSummaryDiff(value: SnapshotFileDiff): value is SummaryDiff {

@@ -315,16 +315,10 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           exactProjects: {} as Partial<Record<ServerConnection.Key, string[]>>,
         },
         workspacePreview: {} as Record<string, { url?: string; manual?: boolean; autostartPty?: string }>,
-        markedVersions: {} as Record<string, string[]>,
       }),
     )
     const [ephemeral, setEphemeral] = createStore({
       reviewPanelSource: "other" as ReviewPanelSource,
-      stagedPreview: {} as Record<
-        string,
-        { userMessageID: string; boundaryMessageID?: string; version: number; refreshToken: number } | undefined
-      >,
-      markedVersionsFilter: {} as Record<string, boolean>,
       previewElementSelection: {} as Record<string, PreviewElementSelection | undefined>,
       previewSelectMode: {} as Record<string, boolean>,
     })
@@ -1090,88 +1084,6 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
               return
             }
             setStore("workspacePreview", current, "autostartPty", ptyID)
-          },
-        }
-      },
-      markedVersions(sessionID: string | Accessor<string | undefined>) {
-        const key = createSessionKeyReader(
-          () => {
-            const value = typeof sessionID === "function" ? sessionID() : sessionID
-            return value ?? ""
-          },
-          () => {},
-        )
-        return {
-          list: createMemo(() => {
-            const id = key()
-            if (!id) return [] as string[]
-            return store.markedVersions[id] ?? []
-          }),
-          isMarked(userMessageID: string) {
-            const id = key()
-            if (!id) return false
-            return (store.markedVersions[id] ?? []).includes(userMessageID)
-          },
-          toggle(userMessageID: string) {
-            const id = key()
-            if (!id) return
-            const current = store.markedVersions[id] ?? []
-            if (current.includes(userMessageID)) {
-              setStore(
-                "markedVersions",
-                id,
-                current.filter((item) => item !== userMessageID),
-              )
-              return
-            }
-            setStore("markedVersions", id, [...current, userMessageID])
-          },
-          filterActive: createMemo(() => {
-            const id = key()
-            if (!id) return false
-            return ephemeral.markedVersionsFilter[id] ?? false
-          }),
-          setFilterActive(active: boolean) {
-            const id = key()
-            if (!id) return
-            setEphemeral("markedVersionsFilter", id, active)
-          },
-        }
-      },
-      stagedPreview(sessionID: string | Accessor<string | undefined>) {
-        const key = createSessionKeyReader(
-          () => {
-            const value = typeof sessionID === "function" ? sessionID() : sessionID
-            return value ?? ""
-          },
-          () => {},
-        )
-        return {
-          current: createMemo(() => {
-            const id = key()
-            if (!id) return
-            return ephemeral.stagedPreview[id]
-          }),
-          refreshToken: createMemo(() => ephemeral.stagedPreview[key()]?.refreshToken ?? 0),
-          set(input: {
-            userMessageID: string
-            boundaryMessageID?: string
-            version: number
-          }) {
-            const id = key()
-            if (!id) return
-            const current = ephemeral.stagedPreview[id]
-            setEphemeral("stagedPreview", id, {
-              userMessageID: input.userMessageID,
-              boundaryMessageID: input.boundaryMessageID,
-              version: input.version,
-              refreshToken: (current?.refreshToken ?? 0) + 1,
-            })
-          },
-          clear() {
-            const id = key()
-            if (!id) return
-            setEphemeral("stagedPreview", id, undefined)
           },
         }
       },

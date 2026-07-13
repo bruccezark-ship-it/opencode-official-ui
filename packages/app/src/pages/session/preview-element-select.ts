@@ -127,12 +127,6 @@ function assetFilename(assetSrc: string) {
 }
 
 export function elementChipLabel(element: PreviewElementInfo) {
-  if (element.role === "background") {
-    const filename = element.assetSrc ? assetFilename(element.assetSrc) : undefined
-    if (filename) return `背景: ${filename}`
-    return "背景图"
-  }
-
   if (element.assetSrc) {
     const filename = assetFilename(element.assetSrc)
     if (filename) return filename
@@ -161,8 +155,17 @@ function looksLikeSharedCdnUrl(url: string) {
   return /(?:cdn\.|\.cdn\.|bcebos\.com|cloudfront\.net|akamai|imgix|unsplash|picsum|placeholder)/i.test(url)
 }
 
-function isBackgroundElement(element: PreviewElementInfo) {
-  return element.role === "background"
+function isLandmarkElement(element: PreviewElementInfo) {
+  return (
+    element.tag === "section" ||
+    element.tag === "article" ||
+    element.tag === "header" ||
+    element.tag === "footer" ||
+    element.tag === "main" ||
+    element.tag === "aside" ||
+    element.tag === "nav" ||
+    element.tag === "form"
+  )
 }
 
 export function buildPreviewElementPromptPrefix(selection: PreviewElementSelection) {
@@ -195,7 +198,9 @@ export function buildPreviewElementPromptPrefix(selection: PreviewElementSelecti
     }
   }
 
-  if (element.backgroundImage) lines.push(`background-image：${element.backgroundImage}`)
+  if (element.backgroundImage && element.role !== "background") {
+    lines.push(`background-image：${element.backgroundImage}`)
+  }
 
   if (element.instanceId) lines.push(`实例 ID：${element.instanceId}`)
   if (element.domPath) lines.push(`完整 DOM 路径：${element.domPath}`)
@@ -205,14 +210,16 @@ export function buildPreviewElementPromptPrefix(selection: PreviewElementSelecti
   if (element.parentComponentHint) lines.push(`父级组件提示：${element.parentComponentHint}`)
   if (element.nearbyText) lines.push(`邻近文本上下文：${element.nearbyText}`)
 
-  if (isBackgroundElement(element)) {
+  if (isLandmarkElement(element)) {
     lines.push(
-      "【背景图编辑】目标是 CSS background-image 所在元素，请在该元素的 className、style、Tailwind 类或对应 CSS 文件中定位并修改 background-image。",
+      "【区块编辑】目标是整个页面区块（如 section/article），请修改该区块的整体布局、样式、间距与内部结构，不要只改单个深层子元素。",
     )
-    lines.push("【禁止】不要用 <img> 标签逻辑处理；不要修改页面上其它元素的背景图。")
+    if (element.text) {
+      lines.push(`区块摘要文本：${element.text}`)
+    }
   }
 
-  if (element.assetSrc) {
+  if (element.assetSrc && element.role !== "background") {
     lines.push(`媒体 URL：${element.assetSrc}`)
     lines.push(
       "【硬性约束】多个组件可能共用同一图片 URL，禁止在项目中全局搜索并替换该 URL；只修改以下这一处实例。",
@@ -272,11 +279,15 @@ export function buildPreviewElementPromptPrefix(selection: PreviewElementSelecti
   if (primary) lines.push(`优先修改源文件：${primary}`)
   if (!element.assetSrc && related.length > 0) lines.push(`相关候选文件：${related.join(", ")}`)
 
-  if (isMediaElement(element)) {
+  if (isMediaElement(element) && element.role !== "background") {
     lines.push("【禁止】不得修改页面上任何其他未选中的图片元素。")
   }
 
-  lines.push("请只修改该元素及其直接相关的样式、文案或结构，避免改动其他区域。")
+  if (isLandmarkElement(element)) {
+    lines.push("请保持区块内未选中子元素的现有样式与内容不变，除非修改它们对实现区块目标必不可少。")
+  } else {
+    lines.push("请只修改该元素及其直接相关的样式、文案或结构，避免改动其他区域。")
+  }
   lines.push("")
 
   return lines.join("\n")

@@ -59,23 +59,6 @@ describe("preview element select", () => {
     ).toBe("banner-hero.png")
   })
 
-  test("elementChipLabel labels background images", () => {
-    expect(
-      elementChipLabel({
-        selector: "div.hero",
-        tag: "div",
-        text: "",
-        left: 0,
-        top: 0,
-        width: 100,
-        height: 100,
-        role: "background",
-        assetSrc: "/assets/hero-bg.jpg",
-        backgroundImage: 'url("/assets/hero-bg.jpg")',
-      }),
-    ).toBe("背景: hero-bg.jpg")
-  })
-
   test("buildPreviewElementPromptPrefix includes image constraints", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
@@ -245,7 +228,32 @@ describe("preview element select", () => {
     expect(prefix).toContain("组件：App")
   })
 
-  test("buildPreviewElementPromptPrefix guides background image edits", () => {
+  test("buildPreviewElementPromptPrefix guides whole-section edits", () => {
+    const prefix = buildPreviewElementPromptPrefix({
+      element: {
+        selector: "section.hero",
+        tag: "section",
+        text: "Hero headline and copy",
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 640,
+        elementPath: "section.hero",
+        domPath: "body > section.hero",
+        source: { file: "src/components/Hero.tsx", line: 12, framework: "react", component: "Hero" },
+      },
+      previewUrl: "http://localhost:5173/",
+      pathname: "/",
+      sourceFiles: ["packages/app/src/components/Hero.tsx"],
+    })
+
+    expect(prefix).toContain("【区块编辑】")
+    expect(prefix).toContain("整个页面区块")
+    expect(prefix).toContain("区块摘要文本：Hero headline and copy")
+    expect(prefix).toContain("未选中子元素")
+  })
+
+  test("buildPreviewElementPromptPrefix omits background-specific annotations", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
         selector: "div.hero",
@@ -267,9 +275,9 @@ describe("preview element select", () => {
       sourceFiles: ["packages/app/src/components/Hero.tsx"],
     })
 
-    expect(prefix).toContain("【背景图编辑】")
-    expect(prefix).toContain("background-image")
-    expect(prefix).toContain("媒体 URL：/assets/hero-bg.jpg")
+    expect(prefix).not.toContain("【背景图编辑】")
+    expect(prefix).not.toContain("background-image：")
+    expect(prefix).not.toContain("媒体 URL：")
     expect(prefix).not.toContain("【区块编辑】")
   })
 })
