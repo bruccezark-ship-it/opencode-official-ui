@@ -4,7 +4,21 @@ import {
   elementChipLabel,
   resolveSelectionSourceFiles,
 } from "@/pages/session/preview-element-select"
-import { canSupportPreviewSelect, isPreviewSelectAlreadyDeployed, isPreviewSelectFilesReady, listInjectionTargets, previewSelectDeployNeedsServerRestart, previewSelectViteConfigChanged, PREVIEW_SELECT_SCRIPT_MARKER, resolvePreviewSelectWriteContext } from "@/pages/session/preview-select-deploy"
+import {
+  canSupportPreviewSelect,
+  createInjectionReadFile,
+  injectPickerTag,
+  injectionReadPathCandidates,
+  isPreviewSelectAlreadyDeployed,
+  isPreviewSelectFilesReady,
+  listInjectionTargets,
+  previewSelectDeployNeedsServerRestart,
+  previewSelectViteConfigChanged,
+  PREVIEW_SELECT_SCRIPT_MARKER,
+  resolveInjectionReadPath,
+  resolveInjectionTarget,
+  resolvePreviewSelectWriteContext,
+} from "@/pages/session/preview-select-deploy"
 import { normalizeMappedSourcePath } from "@/pages/session/preview-source-map"
 import { resolvePreviewSelectDeployStrategy } from "@/pages/session/preview-project"
 import { resolveServeProjectRoot } from "@/pages/session/preview-write-host-files"
@@ -43,6 +57,23 @@ describe("preview element select", () => {
         assetSrc: "/assets/banner-hero.png?v=2",
       }),
     ).toBe("banner-hero.png")
+  })
+
+  test("elementChipLabel labels background images", () => {
+    expect(
+      elementChipLabel({
+        selector: "div.hero",
+        tag: "div",
+        text: "",
+        left: 0,
+        top: 0,
+        width: 100,
+        height: 100,
+        role: "background",
+        assetSrc: "/assets/hero-bg.jpg",
+        backgroundImage: 'url("/assets/hero-bg.jpg")',
+      }),
+    ).toBe("背景: hero-bg.jpg")
   })
 
   test("buildPreviewElementPromptPrefix includes image constraints", () => {
@@ -212,6 +243,34 @@ describe("preview element select", () => {
     expect(prefix).toContain("精确源映射：src/App.tsx:18")
     expect(prefix).toContain("框架：react")
     expect(prefix).toContain("组件：App")
+  })
+
+  test("buildPreviewElementPromptPrefix guides background image edits", () => {
+    const prefix = buildPreviewElementPromptPrefix({
+      element: {
+        selector: "div.hero",
+        tag: "div",
+        text: "",
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 640,
+        role: "background",
+        assetSrc: "/assets/hero-bg.jpg",
+        backgroundImage: 'url("/assets/hero-bg.jpg")',
+        displayText: '<div style="background-image:url("/assets/hero-bg.jpg")" class="hero" />',
+        elementPath: "section.hero > div.hero-bg",
+        source: { file: "src/components/Hero.tsx", line: 8, framework: "react", component: "Hero" },
+      },
+      previewUrl: "http://localhost:5173/",
+      pathname: "/",
+      sourceFiles: ["packages/app/src/components/Hero.tsx"],
+    })
+
+    expect(prefix).toContain("【背景图编辑】")
+    expect(prefix).toContain("background-image")
+    expect(prefix).toContain("媒体 URL：/assets/hero-bg.jpg")
+    expect(prefix).not.toContain("【区块编辑】")
   })
 })
 
@@ -397,6 +456,28 @@ describe("preview select deploy", () => {
     expect(twice).toBe(once)
   })
 
+  test("injectPickerTag re-injects after agent removes the script", () => {
+    const original =
+      '<html><body><div class="hero"></div><script src="/__opencode_preview_select__.js?v=9" data-opencode-preview-select defer></script></body></html>'
+    const edited = '<html><body><div class="hero"></div></body></html>'
+
+    expect(injectPickerTag(original, "html")).toBe(original)
+    const reinjected = injectPickerTag(edited, "html")
+    expect(reinjected).toContain(PREVIEW_SELECT_SCRIPT_MARKER)
+    expect(reinjected).toContain("/__opencode_preview_select__.js?v=9")
+    expect(reinjected).toContain('<div class="hero"></div>')
+  })
+
+  test("injectPickerTag upgrades stale picker version tags", () => {
+    const stale =
+      '<html><body><script src="/__opencode_preview_select__.js?v=8" data-opencode-preview-select defer></script></body></html>'
+    const upgraded = injectPickerTag(stale, "html")
+
+    expect(upgraded).toContain("/__opencode_preview_select__.js?v=9")
+    expect(upgraded).not.toContain("?v=8")
+    expect(upgraded.match(/data-opencode-preview-select/g)?.length).toBe(1)
+  })
+
   test("resolvePreviewSelectDeployStrategy detects minimal vite project at repo root", async () => {
     const strategy = await resolvePreviewSelectDeployStrategy({
       structure: {
@@ -527,10 +608,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "packages/app/public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "6"'
+          return 'var PICKER_VERSION = "9"'
         }
         if (path === "packages/app/index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=6" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -557,10 +638,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "6"'
+          return 'var PICKER_VERSION = "9"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=6" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -647,10 +728,10 @@ describe("preview select deploy", () => {
       strategy: "static",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "6"'
+          return 'var PICKER_VERSION = "9"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=6" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -678,5 +759,87 @@ describe("preview select deploy", () => {
     expect(context.projectRelativeDir).toBe("packages/app")
     expect(context.serveProjectRoot).toBe("D:/repo/packages/app")
     expect(resolveServeProjectRoot("D:/repo", "D:/repo/packages/app", "packages/app")).toBe("D:/repo/packages/app")
+  })
+
+  test("resolveInjectionReadPath strips package prefix for worktree-scoped reads", () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["index.html"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "vite" } },
+      workspacePackageJson: null,
+      viteConfig: "vite.config.ts",
+      workspaceRootDir: "",
+      packagePath: "packages/app",
+    }
+
+    expect(
+      resolveInjectionReadPath(structure, "packages/app/index.html", { worktreeScoped: true }),
+    ).toBe("index.html")
+    expect(
+      injectionReadPathCandidates(structure, "packages/app/index.html", { worktreeScoped: true }),
+    ).toEqual(["packages/app/index.html", "index.html"])
+  })
+
+  test("resolveInjectionTarget finds index.html via worktree-scoped read", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["index.html"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "vite" } },
+      workspacePackageJson: null,
+      viteConfig: "vite.config.ts",
+      workspaceRootDir: "",
+      packagePath: "packages/app",
+    }
+
+    const readFile = createInjectionReadFile({
+      structure,
+      worktreeScoped: true,
+      readFile: async (path) => (path === "index.html" ? "<html><body></body></html>" : undefined),
+    })
+
+    const target = await resolveInjectionTarget({
+      structure,
+      readFile,
+      strategy: "fallback",
+      worktreeScoped: true,
+    })
+
+    expect(target?.path).toBe("packages/app/index.html")
+    expect(target?.content).toContain("<html>")
+  })
+
+  test("resolveInjectionTarget finds index.html via sdk rootDir in monorepo sibling package", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "../web",
+      rootFiles: ["package.json"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "vite" } },
+      workspacePackageJson: null,
+      viteConfig: "vite.config.ts",
+      workspaceRootDir: "../..",
+      packagePath: "packages/web",
+    }
+
+    const readFile = createInjectionReadFile({
+      structure,
+      worktreeScoped: false,
+      readFile: async (path) =>
+        path === "../web/index.html" ? "<html><body></body></html>" : undefined,
+    })
+
+    const target = await resolveInjectionTarget({
+      structure,
+      readFile,
+      strategy: "fallback",
+      worktreeScoped: false,
+    })
+
+    expect(target?.path).toBe("packages/web/index.html")
+    expect(target?.content).toContain("<html>")
   })
 })

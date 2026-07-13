@@ -64,14 +64,23 @@ async function verifyPreviewPty(client: DirectorySDK["client"], ptyId: string) {
   return { ok: true as const }
 }
 
-async function waitForPreviewUrl(url: string, signal: AbortSignal) {
+export async function waitForPreviewUrl(url: string, signal: AbortSignal) {
+  const ready = await waitForPreviewUrlResolved(() => url, signal)
+  return ready !== null
+}
+
+export async function waitForPreviewUrlResolved(
+  resolveUrl: () => string | undefined,
+  signal: AbortSignal,
+) {
   const started = Date.now()
   while (!signal.aborted) {
-    if (await probePreviewUrl(url)) return true
-    if (Date.now() - started >= PREVIEW_START_TIMEOUT_MS) return false
+    const url = resolveUrl()?.trim()
+    if (url && (await probePreviewUrl(url))) return url
+    if (Date.now() - started >= PREVIEW_START_TIMEOUT_MS) return null
     await new Promise((resolve) => setTimeout(resolve, PROBE_INTERVAL_MS))
   }
-  return false
+  return null
 }
 
 function previewHostFromPlan(plan: PreviewStartPlan) {

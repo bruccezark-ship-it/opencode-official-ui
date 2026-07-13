@@ -14,7 +14,12 @@ describe("fileText", () => {
   test("extracts text content from FileContent", () => {
     expect(fileText({ type: "text", content: '{"name":"demo"}' })).toBe('{"name":"demo"}')
     expect(fileText("plain")).toBe("plain")
-    expect(fileText({ type: "binary", content: "abc" })).toBeUndefined()
+  })
+
+  test("decodes binary FileContent as utf8 text", () => {
+    const encoded = btoa('var PICKER_VERSION = "9"')
+    expect(fileText({ type: "binary", content: encoded })).toBe('var PICKER_VERSION = "9"')
+    expect(fileText({ type: "binary", content: "!!!" })).toBeUndefined()
   })
 })
 

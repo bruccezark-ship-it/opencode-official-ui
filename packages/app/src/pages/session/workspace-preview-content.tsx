@@ -9,6 +9,7 @@ import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
+import { useLocal } from "@/context/local"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
@@ -67,6 +68,7 @@ import {
   type PreviewElementSelection,
 } from "@/pages/session/preview-element-select"
 import { canSupportPreviewSelect, ensurePreviewSelectDeployed } from "@/pages/session/preview-select-deploy"
+import { requestAgentStartPreviewServer } from "@/pages/session/preview-agent-start"
 import { normalizeDeployDirectory } from "@/pages/session/preview-write-host-files"
 import { PreviewSelectLayerPicker } from "@/pages/session/preview-select-layer-picker"
 
@@ -140,6 +142,7 @@ export function WorkspacePreviewContent(props: {
 }) {
   const language = useLanguage()
   const layout = useLayout()
+  const local = useLocal()
   const platform = usePlatform()
   const { workspaceKey } = useSessionLayout()
   const params = useParams<{ id?: string }>()
@@ -204,11 +207,12 @@ export function WorkspacePreviewContent(props: {
   const [resettingVersion, setResettingVersion] = createSignal(false)
 
   const readFile = async (path: string) => {
-
-    const result = await sdk().client.file.read({ path })
-
-    return fileText(result.data)
-
+    try {
+      const result = await sdk().client.file.read({ path })
+      return fileText(result.data)
+    } catch {
+      return undefined
+    }
   }
 
 
@@ -244,11 +248,15 @@ export function WorkspacePreviewContent(props: {
     normalizeDeployDirectory(worktree()) === normalizeDeployDirectory(sdk().directory)
 
   const readWorktreeFile = async (path: string) => {
-    if (isSdkWorktree()) return readFile(path)
+    try {
+      if (isSdkWorktree()) return await readFile(path)
 
-    const result = await sdk().client.file.read({ directory: worktree(), path })
+      const result = await sdk().client.file.read({ directory: worktree(), path })
 
-    return fileText(result.data)
+      return fileText(result.data)
+    } catch {
+      return undefined
+    }
   }
 
   const listWorktreeFiles = async (path: string) => {
@@ -540,6 +548,8 @@ export function WorkspacePreviewContent(props: {
     const storedUrl = untrack(() => store.previewUrl) || undefined
 
     void (async () => {
+      let selectInjected = false
+
       if (canSupportPreviewSelect(structure)) {
         setPreparingSelect(true)
         try {
@@ -550,29 +560,37 @@ export function WorkspacePreviewContent(props: {
             structure,
             readFile: readWorktreeFile,
             serverRunning: false,
+            worktreeScoped: !isSdkWorktree(),
           })
 
           if (abort.signal.aborted) return
 
           if (!deployed.ok) {
             console.error("[session-preview] preview select pre-deploy failed:", deployed.reason, deployed)
+            const title =
+              deployed.reason === "missing-entry"
+                ? language.t("session.preview.select.missingEntry")
+                : language.t("session.preview.select.deployFailed")
             showToast({
               variant: "warning",
-              title: language.t("session.preview.select.deployFailed"),
+              title,
               description:
                 "message" in deployed && deployed.message
                   ? deployed.message
                   : deployed.reason === "picker-unavailable"
                     ? language.t("session.preview.select.pickerNotLoaded")
-                    : undefined,
+                    : deployed.reason,
             })
-          } else if (deployed.needsServerRestart && ptyId) {
-            await stopPreviewDevServer({
-              client: sdk().client,
-              ptyId,
-              directory: sdk().directory,
-            })
-            if (untrack(() => store.ptyId)) setStore("ptyId", "")
+          } else {
+            selectInjected = true
+            if (deployed.needsServerRestart && ptyId) {
+              await stopPreviewDevServer({
+                client: sdk().client,
+                ptyId,
+                directory: sdk().directory,
+              })
+              if (untrack(() => store.ptyId)) setStore("ptyId", "")
+            }
           }
         } catch (error) {
           console.error("[session-preview] failed to pre-deploy preview select", error)
@@ -582,6 +600,8 @@ export function WorkspacePreviewContent(props: {
       }
 
       if (abort.signal.aborted) return
+
+      let startFailure: PreviewStartError | undefined
 
       const ready = await ensurePreviewDevServer({
 
@@ -649,11 +669,45 @@ export function WorkspacePreviewContent(props: {
 
         },
 
-        onError: setStartError,
+        onError: (error) => {
+          startFailure = error
+          setStartError(error)
+        },
 
       })
 
       if (abort.signal.aborted) return
+
+      if (!ready && selectInjected) {
+        const sessionID = params.id
+        const model = local.model.current()
+        const agent = local.agent.current()?.name
+        if (sessionID && agent && model) {
+          const sent = await requestAgentStartPreviewServer({
+            client: sdk().client,
+            sync: sync(),
+            serverSync: serverSync(),
+            sessionID,
+            sessionDirectory: sdk().directory,
+            plan,
+            error: startFailure,
+            agent,
+            model: { providerID: model.provider.id, modelID: model.id },
+            variant: local.model.selected(),
+            t: language.t,
+          }).catch((error) => {
+            console.error("[session-preview] failed to request agent start preview server", error)
+            return false
+          })
+
+          if (sent) {
+            showToast({
+              variant: "info",
+              title: language.t("session.preview.agentStartRequested"),
+            })
+          }
+        }
+      }
 
       if (ready) setReloadKey((key) => key + 1)
     })()
@@ -819,6 +873,40 @@ export function WorkspacePreviewContent(props: {
     setLayerCandidates(undefined)
   }
 
+  const deployPreviewSelect = (input?: { forceRefresh?: boolean }) =>
+    ensurePreviewSelectDeployed({
+      client: sdk().client,
+      directory: sdk().directory,
+      worktree: worktree(),
+      structure: projectStructure()!,
+      readFile: readWorktreeFile,
+      serverRunning: Boolean(store.ptyId) && phase() === "ready",
+      worktreeScoped: !isSdkWorktree(),
+      forceRefresh: input?.forceRefresh,
+    })
+
+  const waitForPickerReady = async () => {
+    let ready = await waitForPreviewSelectReady({
+      frame: previewFrame,
+      timeoutMs: PREVIEW_SELECT_READY_RETRY_MS,
+    })
+    if (!ready) {
+      await reloadPreviewFrame()
+      ready = await waitForPreviewSelectReady({
+        frame: previewFrame,
+        timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
+      })
+    }
+    if (!ready) {
+      await reloadPreviewFrame()
+      ready = await waitForPreviewSelectReady({
+        frame: previewFrame,
+        timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
+      })
+    }
+    return ready
+  }
+
   const enterSelectMode = async () => {
     if ((!showIframe() && !activeUrl()) || deployingSelect()) return
     const structure = projectStructure()
@@ -833,15 +921,7 @@ export function WorkspacePreviewContent(props: {
     setDeployingSelect(true)
     let enabled = false
     try {
-      const serverRunning = Boolean(store.ptyId) && phase() === "ready"
-      const deployed = await ensurePreviewSelectDeployed({
-        client: sdk().client,
-        directory: sdk().directory,
-        worktree: worktree(),
-        structure: structure!,
-        readFile: readWorktreeFile,
-        serverRunning,
-      })
+      let deployed = await deployPreviewSelect()
 
       if (!deployed.ok) {
         const title =
@@ -863,31 +943,26 @@ export function WorkspacePreviewContent(props: {
         return
       }
 
-      let ready = false
-      if (deployed.refreshed) {
-        await reloadPreviewFrame()
-      } else {
-        // Picker may have been injected before server start; ensure iframe picked it up.
-        ready = await waitForPreviewSelectReady({
-          frame: previewFrame,
-          timeoutMs: PREVIEW_SELECT_READY_RETRY_MS,
-        })
-        if (!ready) await reloadPreviewFrame()
-      }
+      if (deployed.refreshed) await reloadPreviewFrame()
+
+      let ready = await waitForPickerReady()
 
       if (!ready) {
-        ready = await waitForPreviewSelectReady({
-          frame: previewFrame,
-          timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
-        })
-      }
-
-      if (!ready) {
-        await reloadPreviewFrame()
-        ready = await waitForPreviewSelectReady({
-          frame: previewFrame,
-          timeoutMs: PREVIEW_SELECT_READY_TIMEOUT_MS,
-        })
+        // Agent edits (e.g. removing a background image) can drop the injected script from the live page.
+        deployed = await deployPreviewSelect({ forceRefresh: true })
+        if (!deployed.ok) {
+          showToast({
+            variant: "error",
+            title: language.t("session.preview.select.deployFailed"),
+            description:
+              "message" in deployed && deployed.message
+                ? deployed.message
+                : language.t("session.preview.select.pickerNotLoaded"),
+          })
+          return
+        }
+        if (deployed.refreshed) await reloadPreviewFrame()
+        ready = await waitForPickerReady()
       }
 
       if (!ready) {
@@ -1288,23 +1363,6 @@ export function WorkspacePreviewContent(props: {
               <Show when={showIframe()}>
 
                 <div class="relative flex-1 min-h-0 w-full">
-                  <Show when={previewSelectMode.active()}>
-                    <div class="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 border-b border-border-weaker-base bg-v2-background-bg-subtle px-3 py-2">
-                      <span class="text-12-regular text-text-strong">{language.t("session.preview.select.hint")}</span>
-                      <label class="flex items-center gap-1.5 text-11-regular text-text-weak cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={pickFromLayers()}
-                          onChange={(event) => setPickFromLayers(event.currentTarget.checked)}
-                        />
-                        {language.t("session.preview.select.pickFromLayers")}
-                      </label>
-                      <ButtonV2 variant="outline" size="small" onClick={exitSelectMode}>
-                        {language.t("common.cancel")}
-                      </ButtonV2>
-                    </div>
-                  </Show>
-
                   <iframe
                     ref={(el) => {
                       previewFrame = el

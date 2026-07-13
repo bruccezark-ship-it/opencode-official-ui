@@ -8,7 +8,7 @@
   var SOURCE_ATTR = "data-opencode-source"
   var PING = "preview-select-ping"
   var READY = "preview-select-ready"
-  var PICKER_VERSION = "6"
+  var PICKER_VERSION = "9"
 
   var active = false
   var pickFromLayers = false
@@ -362,44 +362,14 @@
       return "<picture />"
     }
     if (media.role === "background") {
-      return '<div style="background-image:' + (media.backgroundImage || "") + '"></div>'
+      var bgAttrs = ['style="background-image:' + (media.backgroundImage || "") + '"']
+      if (el.id) bgAttrs.push('id="' + el.id + '"')
+      if (el.className && typeof el.className === "string" && el.className.trim()) {
+        bgAttrs.push('class="' + el.className.trim().split(/\s+/).join(" ") + '"')
+      }
+      return "<div " + bgAttrs.join(" ") + " />"
     }
     return "<" + tag + " />"
-  }
-
-  function preferMediaTarget(stack, x, y) {
-    var i
-    if (typeof x === "number" && typeof y === "number") {
-      for (i = 0; i < stack.length; i++) {
-        var candidate = stack[i]
-        if (isPageShell(candidate)) continue
-        var candidateTag = candidate.tagName.toLowerCase()
-        if (candidateTag !== "img" && candidateTag !== "video" && candidateTag !== "source") continue
-        var rect = candidate.getBoundingClientRect()
-        if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return candidate
-      }
-    }
-    for (i = 0; i < stack.length; i++) {
-      var el = stack[i]
-      if (isPageShell(el)) continue
-      var tag = el.tagName.toLowerCase()
-      if (tag === "img" || tag === "video" || tag === "source") return el
-    }
-    for (i = 0; i < stack.length; i++) {
-      el = stack[i]
-      if (isPageShell(el)) continue
-      if (el.tagName.toLowerCase() === "picture") {
-        var img = el.querySelector("img")
-        if (img) return img
-        return el
-      }
-    }
-    for (i = 0; i < stack.length; i++) {
-      el = stack[i]
-      if (isPageShell(el)) continue
-      if (hasBackgroundImage(el)) return el
-    }
-    return null
   }
 
   var PATH_MARKERS = ["/src/", "/app/", "/pages/", "/components/", "/layouts/", "/views/", "/lib/"]
@@ -432,6 +402,7 @@
 
   function isPageShell(el) {
     if (!el || el === document.body || el === document.documentElement) return true
+    if (hasBackgroundImage(el)) return false
     if (coverageRatio(el) > 0.82) return true
     var id = (el.id || "").toLowerCase()
     if (id === "root" || id === "app" || id === "__next") return coverageRatio(el) > 0.55
@@ -718,25 +689,20 @@
 
   function stackAt(x, y) {
     var raw = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)]
-    var media = []
-    var rest = []
+    var stack = []
     var seen = new Set()
     var i
     for (i = 0; i < raw.length; i++) {
       var el = raw[i]
-      if (!isSelectable(el)) continue
-      if (seen.has(el)) continue
+      if (!isSelectable(el) || seen.has(el)) continue
       seen.add(el)
-      if (isMediaElement(el)) media.push(el)
-      else rest.push(el)
+      stack.push(el)
     }
-    return media.concat(rest)
+    return stack
   }
 
-  function hoverTargetAt(x, y) {
+  function topTargetAt(x, y) {
     var stack = stackAt(x, y)
-    var media = preferMediaTarget(stack, x, y)
-    if (media) return media
     var i
     for (i = 0; i < stack.length; i++) {
       if (!isPageShell(stack[i])) return stack[i]
@@ -744,27 +710,8 @@
     return stack[0] || null
   }
 
-  function defaultClickTargetAt(x, y) {
-    var stack = stackAt(x, y)
-    if (!stack.length) return null
-    var media = preferMediaTarget(stack, x, y)
-    if (media) return media
-    var direct = stack[0]
-    var tag = direct.tagName.toLowerCase()
-    if ((INTERACTIVE_TAGS[tag] || TEXT_TAGS[tag] || hasBackgroundImage(direct)) && !isPageShell(direct)) return direct
-    var i
-    for (i = 0; i < stack.length; i++) {
-      var current = stack[i]
-      if (isPageShell(current)) continue
-      var currentTag = current.tagName.toLowerCase()
-      if (LANDMARK_TAGS[currentTag] || INTERACTIVE_TAGS[currentTag] || TEXT_TAGS[currentTag] || hasBackgroundImage(current)) {
-        return current
-      }
-    }
-    for (i = 0; i < stack.length; i++) {
-      if (!isPageShell(stack[i])) return stack[i]
-    }
-    return null
+  function hoverTargetAt(x, y) {
+    return topTargetAt(x, y)
   }
 
   function ensureOverlay() {
@@ -811,15 +758,20 @@
     var layers = []
     var seen = new Set()
     var i
-    for (i = 0; i < stack.length && layers.length < 10; i++) {
-      var el = stack[i]
-      if (isPageShell(el)) continue
+
+    function addLayer(el) {
+      if (!el || isPageShell(el)) return
       var info = describeElement(el, true)
-      if (!info || seen.has(info.selector)) continue
+      if (!info || seen.has(info.selector)) return
       seen.add(info.selector)
       layers.push(info)
     }
-    return layers
+
+    for (i = 0; i < stack.length && layers.length < 10; i++) {
+      addLayer(stack[i])
+    }
+
+    return layers.slice(0, 10)
   }
 
   function post(payload) {
@@ -867,8 +819,7 @@
       return
     }
 
-    var target = highlight
-    if (!target || isPageShell(target)) target = defaultClickTargetAt(event.clientX, event.clientY)
+    var target = topTargetAt(event.clientX, event.clientY)
     if (target) sendSelection(target)
   }
 

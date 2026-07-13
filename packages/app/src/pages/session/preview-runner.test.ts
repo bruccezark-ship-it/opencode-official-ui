@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { PREVIEW_PTY_TITLE } from "./preview-project"
-import { findPreviewPty, stopPreviewDevServer } from "./preview-runner"
+import { findPreviewPty, stopPreviewDevServer, waitForPreviewUrl, waitForPreviewUrlResolved } from "./preview-runner"
 
 describe("findPreviewPty", () => {
   test("finds preview pty by title or id", async () => {
@@ -47,5 +47,22 @@ describe("stopPreviewDevServer", () => {
     }
 
     expect(await stopPreviewDevServer({ client: client as never })).toBe(false)
+  })
+})
+
+describe("waitForPreviewUrlResolved", () => {
+  test("returns null when aborted before a probe succeeds", async () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    const result = await waitForPreviewUrlResolved(() => "http://localhost:5173", controller.signal)
+    expect(result).toBe(null)
+  })
+
+  test("waitForPreviewUrl returns false when aborted immediately", async () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    expect(await waitForPreviewUrl("http://localhost:5173", controller.signal)).toBe(false)
   })
 })

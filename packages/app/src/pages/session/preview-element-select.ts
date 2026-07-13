@@ -127,6 +127,12 @@ function assetFilename(assetSrc: string) {
 }
 
 export function elementChipLabel(element: PreviewElementInfo) {
+  if (element.role === "background") {
+    const filename = element.assetSrc ? assetFilename(element.assetSrc) : undefined
+    if (filename) return `背景: ${filename}`
+    return "背景图"
+  }
+
   if (element.assetSrc) {
     const filename = assetFilename(element.assetSrc)
     if (filename) return filename
@@ -153,6 +159,10 @@ function isMediaElement(element: PreviewElementInfo) {
 
 function looksLikeSharedCdnUrl(url: string) {
   return /(?:cdn\.|\.cdn\.|bcebos\.com|cloudfront\.net|akamai|imgix|unsplash|picsum|placeholder)/i.test(url)
+}
+
+function isBackgroundElement(element: PreviewElementInfo) {
+  return element.role === "background"
 }
 
 export function buildPreviewElementPromptPrefix(selection: PreviewElementSelection) {
@@ -194,6 +204,13 @@ export function buildPreviewElementPromptPrefix(selection: PreviewElementSelecti
   }
   if (element.parentComponentHint) lines.push(`父级组件提示：${element.parentComponentHint}`)
   if (element.nearbyText) lines.push(`邻近文本上下文：${element.nearbyText}`)
+
+  if (isBackgroundElement(element)) {
+    lines.push(
+      "【背景图编辑】目标是 CSS background-image 所在元素，请在该元素的 className、style、Tailwind 类或对应 CSS 文件中定位并修改 background-image。",
+    )
+    lines.push("【禁止】不要用 <img> 标签逻辑处理；不要修改页面上其它元素的背景图。")
+  }
 
   if (element.assetSrc) {
     lines.push(`媒体 URL：${element.assetSrc}`)

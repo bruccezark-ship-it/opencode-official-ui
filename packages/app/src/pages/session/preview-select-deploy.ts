@@ -39,7 +39,7 @@ export type PreviewSelectDeployResult =
 
 export const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 export const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
-export const PREVIEW_SELECT_PICKER_VERSION = "6"
+export const PREVIEW_SELECT_PICKER_VERSION = "9"
 const PREVIEW_SELECT_SCRIPT_TAG = `<script src="${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>`
 
 type InjectionTarget = {
@@ -53,6 +53,140 @@ function normalizeRelativePath(path: string) {
 
 function resolvePreviewAppRoot(structure: ProjectStructure) {
   return structure.packagePath || structure.rootDir || ""
+}
+
+function workspaceAppRoot(structure: ProjectStructure) {
+  return normalizeRelativePath(structure.packagePath || "")
+}
+
+function sdkAppRoot(structure: ProjectStructure) {
+  return normalizeRelativePath(structure.rootDir || structure.packagePath || "")
+}
+
+function stripWorkspacePrefix(path: string, packageRoot: string) {
+  const normalized = normalizeRelativePath(path)
+  if (!packageRoot) return normalized
+  if (normalized === packageRoot) return ""
+  const prefix = `${packageRoot}/`
+  if (normalized.startsWith(prefix)) return normalized.slice(prefix.length)
+  return normalized
+}
+
+export function resolveInjectionReadPath(
+  structure: ProjectStructure,
+  path: string,
+  input: { worktreeScoped: boolean },
+) {
+  const normalized = normalizeRelativePath(path)
+  const packageRoot = workspaceAppRoot(structure)
+  const packageRelative = stripWorkspacePrefix(normalized, packageRoot)
+
+  if (input.worktreeScoped) return packageRelative
+
+  const sdkRoot = sdkAppRoot(structure)
+  if (sdkRoot && packageRelative !== normalized) return joinPath(sdkRoot, packageRelative)
+  return packageRelative
+}
+
+export function injectionReadPathCandidates(
+  structure: ProjectStructure,
+  path: string,
+  input: { worktreeScoped: boolean },
+) {
+  const candidates: string[] = []
+  const push = (value: string) => {
+    const normalized = normalizeRelativePath(value)
+    if (!normalized || candidates.includes(normalized)) return
+    candidates.push(normalized)
+  }
+
+  const normalized = normalizeRelativePath(path)
+  const packageRoot = workspaceAppRoot(structure)
+  const sdkRoot = sdkAppRoot(structure)
+  const packageRelative = stripWorkspacePrefix(normalized, packageRoot)
+
+  push(path)
+  push(resolveInjectionReadPath(structure, path, input))
+
+  if (input.worktreeScoped) {
+    if (packageRelative !== normalized) push(packageRelative)
+  } else if (sdkRoot && packageRelative !== normalized) {
+    push(joinPath(sdkRoot, packageRelative))
+  }
+
+  const basename = normalized.split("/").pop()
+  if (basename) {
+    push(basename)
+    if (packageRoot) push(joinPath(packageRoot, basename))
+    if (sdkRoot && sdkRoot !== packageRoot) push(joinPath(sdkRoot, basename))
+  }
+
+  return candidates
+}
+
+async function readInjectionEntry(input: {
+  structure: ProjectStructure
+  readFile: (path: string) => Promise<string | undefined>
+  path: string
+  worktreeScoped: boolean
+}) {
+  const canonical = normalizeRelativePath(input.path)
+
+  for (const candidate of injectionReadPathCandidates(input.structure, input.path, {
+    worktreeScoped: input.worktreeScoped,
+  })) {
+    try {
+      const content = await input.readFile(candidate)
+      if (content) return { path: canonical, content }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  return undefined
+}
+
+export function createInjectionReadFile(input: {
+  structure: ProjectStructure
+  readFile: (path: string) => Promise<string | undefined>
+  worktreeScoped?: boolean
+}) {
+  const worktreeScoped = input.worktreeScoped ?? false
+  return async (path: string) => {
+    const result = await readInjectionEntry({
+      structure: input.structure,
+      readFile: input.readFile,
+      path,
+      worktreeScoped,
+    })
+    return result?.content
+  }
+}
+
+function extraInjectionTargetsFromRootFiles(structure: ProjectStructure): InjectionTarget[] {
+  const root = resolvePreviewAppRoot(structure)
+  const targets: InjectionTarget[] = []
+  const seen = new Set<string>()
+
+  for (const file of structure.rootFiles) {
+    const lower = file.toLowerCase()
+    const kind =
+      lower.endsWith(".html") || lower.endsWith(".htm")
+        ? ("html" as const)
+        : lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".js")
+          ? ("layout" as const)
+          : undefined
+    if (!kind) continue
+
+    for (const path of [joinPath(root, file), file]) {
+      const normalized = normalizeRelativePath(path)
+      if (!normalized || seen.has(normalized)) continue
+      seen.add(normalized)
+      targets.push({ path: normalized, kind })
+    }
+  }
+
+  return targets
 }
 
 export function resolvePreviewSelectPublicPath(structure: ProjectStructure) {
@@ -99,20 +233,29 @@ export function canSupportPreviewSelect(structure: ProjectStructure | undefined)
   return Boolean(scripts.dev || scripts.start || scripts.serve || scripts.preview)
 }
 
-function injectPickerTag(content: string, kind: InjectionTarget["kind"]) {
-  if (content.includes(PREVIEW_SELECT_SCRIPT_MARKER)) return content
+function stripPickerScriptTag(content: string) {
+  return content.replace(
+    /\s*<script\b[^>]*\bdata-opencode-preview-select\b[^>]*>\s*<\/script>\s*/gi,
+    "",
+  )
+}
+
+export function injectPickerTag(content: string, kind: InjectionTarget["kind"]) {
+  if (entryHasCurrentPickerMarker(content)) return content
+
+  const base = stripPickerScriptTag(content)
   const tag = PREVIEW_SELECT_SCRIPT_TAG
 
   if (kind === "html") {
-    if (content.includes("</body>")) return content.replace("</body>", `  ${tag}\n</body>`)
-    if (content.includes("</head>")) return content.replace("</head>", `  ${tag}\n</head>`)
-    return `${content}\n${tag}\n`
+    if (base.includes("</body>")) return base.replace("</body>", `  ${tag}\n</body>`)
+    if (base.includes("</head>")) return base.replace("</head>", `  ${tag}\n</head>`)
+    return `${base}\n${tag}\n`
   }
 
-  if (content.includes("</body>")) return content.replace("</body>", `      ${tag}\n      </body>`)
-  if (content.includes("{children}")) return content.replace("{children}", `{children}\n        ${tag}`)
-  if (content.includes("</Head>")) return content.replace("</Head>", `      ${tag}\n      </Head>`)
-  return `${content}\n${tag}\n`
+  if (base.includes("</body>")) return base.replace("</body>", `      ${tag}\n      </body>`)
+  if (base.includes("{children}")) return base.replace("{children}", `{children}\n        ${tag}`)
+  if (base.includes("</Head>")) return base.replace("</Head>", `      ${tag}\n      </Head>`)
+  return `${base}\n${tag}\n`
 }
 
 export function resolvePreviewSelectWriteContext(input: { directory: string; worktree: string }) {
@@ -149,6 +292,7 @@ export async function isPreviewSelectFilesReady(input: {
   readFile: (path: string) => Promise<string | undefined>
   strategy?: PreviewSelectDeployStrategy
   serverRunning?: boolean
+  worktreeScoped?: boolean
 }) {
   const strategy =
     input.strategy ??
@@ -168,6 +312,7 @@ export async function isPreviewSelectFilesReady(input: {
     structure: input.structure,
     readFile: input.readFile,
     strategy,
+    worktreeScoped: input.worktreeScoped,
   })
   if (!injection) return false
 
@@ -226,37 +371,54 @@ export async function resolveInjectionTarget(input: {
   structure: ProjectStructure
   readFile: (path: string) => Promise<string | undefined>
   strategy?: PreviewSelectDeployStrategy
+  worktreeScoped?: boolean
 }) {
   const strategy = input.strategy ?? "fallback"
   const root = resolvePreviewAppRoot(input.structure)
+  const worktreeScoped = input.worktreeScoped ?? false
+
+  const readEntry = async (path: string, kind: InjectionTarget["kind"]) => {
+    const found = await readInjectionEntry({
+      structure: input.structure,
+      readFile: input.readFile,
+      path,
+      worktreeScoped,
+    })
+    if (!found) return undefined
+    return { path: found.path, content: found.content, kind }
+  }
 
   if (strategy === "static") {
     for (const path of [joinPath(root, "index.html"), "index.html"]) {
-      const content = await input.readFile(path)
-      if (content) return { path, content, kind: "html" as const }
+      const entry = await readEntry(path, "html")
+      if (entry) return entry
     }
     return undefined
   }
 
   if (strategy === "next-app") {
     for (const path of nextAppLayoutPaths(input.structure)) {
-      const content = await input.readFile(path)
-      if (content) return { path, content, kind: "layout" as const }
+      const entry = await readEntry(path, "layout")
+      if (entry) return entry
     }
     return undefined
   }
 
   if (strategy === "next-pages") {
     for (const path of nextPagesDocumentPaths(input.structure)) {
-      const content = await input.readFile(path)
-      if (content) return { path, content, kind: "layout" as const }
+      const entry = await readEntry(path, "layout")
+      if (entry) return entry
     }
     return undefined
   }
 
-  for (const target of listInjectionTargets(input.structure)) {
-    const content = await input.readFile(target.path)
-    if (content) return { ...target, content }
+  const targets = [...listInjectionTargets(input.structure), ...extraInjectionTargetsFromRootFiles(input.structure)]
+  const seen = new Set<string>()
+  for (const target of targets) {
+    if (seen.has(target.path)) continue
+    seen.add(target.path)
+    const entry = await readEntry(target.path, target.kind)
+    if (entry) return entry
   }
   return undefined
 }
@@ -277,6 +439,7 @@ async function collectPreviewSelectDeployFiles(input: {
   readFile: (path: string) => Promise<string | undefined>
   strategy: PreviewSelectDeployStrategy
   pickerScript: string
+  worktreeScoped?: boolean
 }) {
   const publicPath = resolvePreviewSelectPublicPath(input.structure)
   const files: Record<string, string> = {}
@@ -290,6 +453,7 @@ async function collectPreviewSelectDeployFiles(input: {
     structure: input.structure,
     readFile: input.readFile,
     strategy: input.strategy,
+    worktreeScoped: input.worktreeScoped,
   })
   if (!injection) return { ok: false as const, reason: "missing-entry" as const }
 
@@ -308,24 +472,36 @@ export async function ensurePreviewSelectDeployed(input: {
   structure: ProjectStructure
   readFile: (path: string) => Promise<string | undefined>
   serverRunning?: boolean
+  worktreeScoped?: boolean
+  /** Re-inject even when disk markers look ready (e.g. live preview lost the script after HMR). */
+  forceRefresh?: boolean
 }): Promise<PreviewSelectDeployResult> {
   if (!canSupportPreviewSelect(input.structure)) {
     return { ok: false as const, reason: "unsupported" as const }
   }
 
-  const strategy = await resolvePreviewSelectDeployStrategy({
+  const readInjection = createInjectionReadFile({
     structure: input.structure,
     readFile: input.readFile,
+    worktreeScoped: input.worktreeScoped,
+  })
+
+  const strategy = await resolvePreviewSelectDeployStrategy({
+    structure: input.structure,
+    readFile: readInjection,
     serverRunning: input.serverRunning,
   })
 
   const serverRunning = input.serverRunning ?? false
-  const filesReady = await isPreviewSelectFilesReady({
-    structure: input.structure,
-    readFile: input.readFile,
-    strategy,
-    serverRunning: input.serverRunning,
-  })
+  const filesReady =
+    !input.forceRefresh &&
+    (await isPreviewSelectFilesReady({
+      structure: input.structure,
+      readFile: readInjection,
+      strategy,
+      serverRunning: input.serverRunning,
+      worktreeScoped: input.worktreeScoped,
+    }))
 
   if (filesReady) {
     return { ok: true as const, refreshed: false, strategy, needsServerRestart: false }
@@ -338,14 +514,29 @@ export async function ensurePreviewSelectDeployed(input: {
 
   const planned = await collectPreviewSelectDeployFiles({
     structure: input.structure,
-    readFile: input.readFile,
+    readFile: readInjection,
     strategy,
     pickerScript,
+    worktreeScoped: input.worktreeScoped,
   })
   if (!planned.ok) return planned
 
   if (Object.keys(planned.files).length === 0) {
-    return { ok: true as const, refreshed: false, strategy, needsServerRestart: false }
+    const diskReady = await isPreviewSelectFilesReady({
+      structure: input.structure,
+      readFile: readInjection,
+      strategy,
+      serverRunning: input.serverRunning,
+      worktreeScoped: input.worktreeScoped,
+    })
+    if (input.forceRefresh && diskReady) {
+      return { ok: true as const, refreshed: true, strategy, needsServerRestart: false }
+    }
+    return {
+      ok: false as const,
+      reason: "write-failed" as const,
+      message: "preview-select-deploy-noop-failed",
+    }
   }
 
   const writeContext = resolvePreviewSelectWriteContext({
@@ -371,9 +562,10 @@ export async function ensurePreviewSelectDeployed(input: {
 
   const verified = await isPreviewSelectFilesReady({
     structure: input.structure,
-    readFile: input.readFile,
+    readFile: readInjection,
     strategy,
     serverRunning: input.serverRunning,
+    worktreeScoped: input.worktreeScoped,
   })
   if (!verified) {
     return {

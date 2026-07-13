@@ -4,7 +4,7 @@ export const PREVIEW_SELECT_VITE_PLUGIN_MARKER = "previewSelectProxyPlugin"
 // Vite reads transformIndexHtml plugins at dev-server startup — restart required after patching vite.config.
 export const PREVIEW_SELECT_VITE_PLUGIN_SOURCE = `const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
-const PREVIEW_SELECT_PICKER_VERSION = "6"
+const PREVIEW_SELECT_PICKER_VERSION = "9"
 const PREVIEW_SELECT_SCRIPT_TAG = \`<script src="\${PREVIEW_SELECT_SCRIPT_URL}?v=\${PREVIEW_SELECT_PICKER_VERSION}" \${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>\`
 
 export function previewSelectProxyPlugin() {

@@ -1,4 +1,5 @@
 import type { FileContent } from "@opencode-ai/sdk/v2"
+import { base64Decode } from "@opencode-ai/core/util/encode"
 import {
   detectProjectKind,
   isPreviewStartable,
@@ -14,9 +15,15 @@ export function fileText(data: unknown): string | undefined {
   if (typeof data === "string") return data
   if (!data || typeof data !== "object") return undefined
   const file = data as FileContent
-  if (file.type === "binary") return undefined
-  if (typeof file.content === "string") return file.content
-  return undefined
+  if (typeof file.content !== "string") return undefined
+  if (file.type === "binary") {
+    try {
+      return base64Decode(file.content)
+    } catch {
+      return undefined
+    }
+  }
+  return file.content
 }
 
 export const MONOREPO_APP_CANDIDATES = [
