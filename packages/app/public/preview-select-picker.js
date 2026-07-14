@@ -6,9 +6,10 @@
   var CHOOSE_LAYER = "preview-select-choose-layer"
   var TARGET_ATTR = "data-opencode-preview-target"
   var SOURCE_ATTR = "data-opencode-source"
+  var LOC_ATTR = "data-opencode-loc"
   var PING = "preview-select-ping"
   var READY = "preview-select-ready"
-  var PICKER_VERSION = "9"
+  var PICKER_VERSION = "12"
 
   var active = false
   var pickFromLayers = false
@@ -369,7 +370,23 @@
       }
       return "<div " + bgAttrs.join(" ") + " />"
     }
-    return "<" + tag + " />"
+
+    var openAttrs = []
+    if (el.id) openAttrs.push('id="' + el.id + '"')
+    if (el.className && typeof el.className === "string" && el.className.trim()) {
+      openAttrs.push('class="' + el.className.trim().split(/\s+/).filter(Boolean).join(" ") + '"')
+    }
+    if (tag === "a" && el.getAttribute("href")) {
+      openAttrs.push('href="' + el.getAttribute("href") + '"')
+    }
+    if (tag === "button" && el.getAttribute("type")) {
+      openAttrs.push('type="' + el.getAttribute("type") + '"')
+    }
+    var open = openAttrs.length ? "<" + tag + " " + openAttrs.join(" ") + ">" : "<" + tag + ">"
+    var text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim()
+    if (text.length > 160) text = text.slice(0, 160) + "…"
+    if (!text) return open + "</" + tag + ">"
+    return open + "\n  " + text + "\n</" + tag + ">"
   }
 
   var PATH_MARKERS = ["/src/", "/app/", "/pages/", "/components/", "/layouts/", "/views/", "/lib/"]
@@ -573,11 +590,102 @@
       line: Number.isFinite(line) ? line : 1,
       column: Number.isFinite(column) ? column : undefined,
       framework: "annotated",
+      confidence: "exact",
+    }
+  }
+
+  /** Parse data-opencode-loc: file:startLine:startCol[:endLine:endCol] */
+  function parseLocAttr(value) {
+    if (!value) return null
+    var raw = String(value).trim()
+    if (!raw) return null
+    var parts = raw.split(":")
+    if (parts.length < 3) {
+      if (parts.length === 2) {
+        var onlyLine = Number(parts[1])
+        if (!parts[0] || !Number.isFinite(onlyLine)) return null
+        return {
+          file: normalizeProjectPath(parts[0]),
+          line: onlyLine,
+          column: 1,
+          framework: "annotated",
+          confidence: "exact",
+          loc: {
+            file: normalizeProjectPath(parts[0]),
+            startLine: onlyLine,
+            startColumn: 1,
+            confidence: "exact",
+            framework: "annotated",
+          },
+        }
+      }
+      return null
+    }
+
+    var file
+    var nums
+    if (/^[A-Za-z]$/.test(parts[0]) && parts[1] && parts[1].charAt(0) === "/") {
+      var drive = parts[0]
+      var rest = parts.slice(1)
+      var numericIdx = -1
+      for (var i = 1; i < rest.length; i++) {
+        var trail = rest.slice(i)
+        if (trail.length >= 2 && trail.every(function (x) { return /^\d+$/.test(x) })) {
+          numericIdx = i
+          break
+        }
+      }
+      if (numericIdx < 0) return null
+      file = drive + ":" + rest.slice(0, numericIdx).join(":")
+      nums = rest.slice(numericIdx).map(Number)
+    } else {
+      var splitAt = -1
+      if (parts.length >= 5) {
+        var last4 = parts.slice(-4)
+        if (last4.every(function (p) { return /^\d+$/.test(p) })) splitAt = parts.length - 4
+      }
+      if (splitAt < 0 && parts.length >= 3) {
+        var last2 = parts.slice(-2)
+        if (last2.every(function (p) { return /^\d+$/.test(p) })) splitAt = parts.length - 2
+      }
+      if (splitAt < 1) return null
+      file = parts.slice(0, splitAt).join(":")
+      nums = parts.slice(splitAt).map(Number)
+    }
+
+    if (!file || nums.some(function (n) { return !Number.isFinite(n) })) return null
+    var startLine = nums[0]
+    var startColumn = nums[1] || 1
+    var endLine = nums.length >= 4 ? nums[2] : undefined
+    var endColumn = nums.length >= 4 ? nums[3] : undefined
+    var normalized = normalizeProjectPath(file)
+    return {
+      file: normalized,
+      line: startLine,
+      column: startColumn,
+      endLine: endLine,
+      endColumn: endColumn,
+      framework: "annotated",
+      confidence: "exact",
+      loc: {
+        file: normalized,
+        startLine: startLine,
+        startColumn: startColumn,
+        endLine: endLine,
+        endColumn: endColumn,
+        confidence: "exact",
+        framework: "annotated",
+      },
     }
   }
 
   function readDataSource(el) {
     if (!el || !el.getAttribute) return null
+    var loc = el.getAttribute(LOC_ATTR)
+    if (loc) {
+      var parsedLoc = parseLocAttr(loc)
+      if (parsedLoc && parsedLoc.file) return parsedLoc
+    }
     var direct = el.getAttribute(SOURCE_ATTR)
     if (direct) return parseDataSource(direct)
     var file = el.getAttribute("data-source-file") || el.getAttribute("data-component-file")
@@ -587,6 +695,7 @@
         file: normalizeProjectPath(file),
         line: Number.isFinite(line) ? line : 1,
         framework: "annotated",
+        confidence: "exact",
       }
     }
     return null
@@ -679,6 +788,9 @@
     if (media.alt) info.alt = media.alt
     if (media.backgroundImage) info.backgroundImage = media.backgroundImage
     info.displayText = buildDisplayText(el, media)
+    if (el.className && typeof el.className === "string" && el.className.trim()) {
+      info.className = el.className.trim().split(/\s+/).filter(Boolean).join(" ")
+    }
     if (el.tagName.toLowerCase() === "img") {
       var sibling = siblingOrdinal(el)
       info.siblingIndex = sibling.index

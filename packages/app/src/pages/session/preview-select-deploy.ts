@@ -39,7 +39,7 @@ export type PreviewSelectDeployResult =
 
 export const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 export const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
-export const PREVIEW_SELECT_PICKER_VERSION = "9"
+export const PREVIEW_SELECT_PICKER_VERSION = "12"
 const PREVIEW_SELECT_SCRIPT_TAG = `<script src="${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>`
 
 type InjectionTarget = {
@@ -308,6 +308,22 @@ export async function isPreviewSelectFilesReady(input: {
     return false
   }
 
+  if (strategy === "vite-plugin") {
+    const root = resolvePreviewAppRoot(input.structure)
+    const pluginPath = joinPath(root, PREVIEW_SELECT_VITE_PLUGIN_FILENAME)
+    const plugin = await input.readFile(pluginPath)
+    if (!plugin || !plugin.includes(PREVIEW_SELECT_VITE_PLUGIN_MARKER)) return false
+    // Prefer HTML dual-inject when available; plugin alone is not enough for picker without restart.
+    const injection = await resolveInjectionTarget({
+      structure: input.structure,
+      readFile: input.readFile,
+      strategy: "fallback",
+      worktreeScoped: input.worktreeScoped,
+    })
+    if (injection) return entryHasCurrentPickerMarker(injection.content)
+    return plugin.includes("opencodePreviewLocInject") || plugin.includes(PREVIEW_SELECT_VITE_PLUGIN_MARKER)
+  }
+
   const injection = await resolveInjectionTarget({
     structure: input.structure,
     readFile: input.readFile,
@@ -449,17 +465,46 @@ async function collectPreviewSelectDeployFiles(input: {
     files[publicPath] = input.pickerScript
   }
 
+  // Always prefer an HTML/layout injection target so picker works without restart.
+  // For vite-plugin strategy, HTML inject is still used as a dual path; loc inject runs via plugin.
   const injection = await resolveInjectionTarget({
     structure: input.structure,
     readFile: input.readFile,
-    strategy: input.strategy,
+    strategy: input.strategy === "vite-plugin" ? "fallback" : input.strategy,
     worktreeScoped: input.worktreeScoped,
   })
-  if (!injection) return { ok: false as const, reason: "missing-entry" as const }
+  if (!injection && input.strategy !== "vite-plugin") {
+    return { ok: false as const, reason: "missing-entry" as const }
+  }
 
-  const nextEntry = injectPickerTag(injection.content, injection.kind)
-  if (nextEntry !== injection.content) {
-    files[injection.path] = nextEntry
+  if (injection) {
+    const nextEntry = injectPickerTag(injection.content, injection.kind)
+    if (nextEntry !== injection.content) {
+      files[injection.path] = nextEntry
+    }
+  }
+
+  if (input.strategy === "vite-plugin") {
+    const root = resolvePreviewAppRoot(input.structure)
+    const pluginPath = joinPath(root, PREVIEW_SELECT_VITE_PLUGIN_FILENAME)
+    const existingPlugin = await input.readFile(pluginPath)
+    if (existingPlugin !== PREVIEW_SELECT_VITE_PLUGIN_SOURCE) {
+      files[pluginPath] = PREVIEW_SELECT_VITE_PLUGIN_SOURCE
+    }
+
+    const vite = await resolveViteConfigPath({ structure: input.structure, readFile: input.readFile })
+    if (vite) {
+      const patched = patchViteConfig(vite.content)
+      if (patched !== vite.content) {
+        files[vite.path] = patched
+      }
+    } else if (!injection) {
+      return { ok: false as const, reason: "missing-entry" as const }
+    }
+  }
+
+  if (Object.keys(files).length === 0 && !injection) {
+    return { ok: false as const, reason: "missing-entry" as const }
   }
 
   return { ok: true as const, files }

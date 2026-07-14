@@ -59,7 +59,7 @@ describe("preview element select", () => {
     ).toBe("banner-hero.png")
   })
 
-  test("buildPreviewElementPromptPrefix includes image constraints", () => {
+    test("buildPreviewElementPromptPrefix uses compact structured format", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
         selector: "[data-opencode-preview-target=\"ops-1\"]",
@@ -71,66 +71,44 @@ describe("preview element select", () => {
         height: 80,
         assetSrc: "/assets/banner-hero.png",
         alt: "Hero banner",
-        displayText: '<img src="/assets/banner-hero.png" alt="Hero banner" />',
+        displayText: '<h2 class="section-title">\n更提供完整地面系统\n</h2>',
+        className: "section-title",
         elementPath: "section.hero > img.banner",
         domPath: "body > section.hero > img.banner",
         instanceId: "ops-1",
         role: "img",
-        source: { file: "src/components/Hero.tsx", line: 42, framework: "react", component: "Hero" },
+        source: { file: "src/components/Hero.tsx", line: 42, column: 15, framework: "react", component: "Hero" },
       },
       previewUrl: "http://localhost:5173/",
       pathname: "/",
       sourceFiles: ["packages/app/src/components/Hero.tsx"],
     })
 
-    expect(prefix).toContain("媒体 URL：/assets/banner-hero.png")
-    expect(prefix).toContain("禁止在项目中全局搜索并替换该 URL")
-    expect(prefix).toContain("不得修改页面上任何其他未选中的图片元素")
-    expect(prefix).toContain("元素标记：<img src=\"/assets/banner-hero.png\" alt=\"Hero banner\" />")
-    expect(prefix).toContain("DOM 路径：section.hero > img.banner")
-    expect(prefix).toContain("完整 DOM 路径：body > section.hero > img.banner")
-    expect(prefix).toContain("实例 ID：ops-1")
-    expect(prefix).toContain("在 Hero 组件内查找")
-    expect(prefix).toContain("不要仅凭 URL 全局 grep")
-    expect(prefix).not.toContain("相关候选文件")
+    expect(prefix).toBe(
+      [
+        "Framework: React",
+        "",
+        "Source:",
+        "src/components/Hero.tsx:42:15",
+        "",
+        "Runtime ID:",
+        "ops-1",
+        "",
+        "Element:",
+        '<h2 class="section-title">',
+        "  更提供完整地面系统",
+        "</h2>",
+        "",
+        "Instruction:",
+        "",
+      ].join("\n"),
+    )
+    expect(prefix).not.toContain("媒体 URL")
+    expect(prefix).not.toContain("禁止在项目中全局搜索")
+    expect(prefix).not.toContain("DOM 路径")
   })
 
-  test("buildPreviewElementPromptPrefix disambiguates multiple imgs in same section", () => {
-    const prefix = buildPreviewElementPromptPrefix({
-      element: {
-        selector: "[data-opencode-preview-target=\"ops-2\"]",
-        tag: "img",
-        text: "",
-        left: 12,
-        top: 24,
-        width: 120,
-        height: 80,
-        assetSrc: "/assets/card-2.png",
-        displayText: '<img src="/assets/card-2.png" />',
-        elementPath: 'section.gallery > img.card:nth-of-type(2)[src="card-2.png"]',
-        role: "img",
-        siblingIndex: 2,
-        siblingCount: 3,
-        imgIndexInSection: 2,
-        imgCountInSection: 3,
-        sectionImageSrcs: ["/assets/card-1.png", "/assets/card-3.png"],
-        source: { file: "src/components/Gallery.tsx", line: 18, framework: "react" },
-      },
-      previewUrl: "http://localhost:5173/gallery",
-      pathname: "/gallery",
-      sourceFiles: ["packages/app/src/components/Gallery.tsx"],
-    })
-
-    expect(prefix).toContain("媒体 URL：/assets/card-2.png")
-    expect(prefix).toContain("禁止在项目中全局搜索并替换该 URL")
-    expect(prefix).toContain("第 2/3 张图片")
-    expect(prefix).toContain("父元素下第 2/3 个 <img>")
-    expect(prefix).toContain("同 section 内其它图片 URL（禁止修改）：/assets/card-1.png、/assets/card-3.png")
-    expect(prefix).toContain("不要修改该 section 中第 1 张或其它序号图片")
-    expect(prefix).toContain('img.card:nth-of-type(2)[src="card-2.png"]')
-  })
-
-  test("buildPreviewElementPromptPrefix disambiguates shared assetSrc across components", () => {
+  test("buildPreviewElementPromptPrefix keeps distinct instance and file per selection", () => {
     const sharedSrc =
       "https://miaoda-site-img.cdn.bcebos.com/images/baidu_image_search_ee70fdf1-5613-47ca-87ec-2d0702a60a30.jpg"
 
@@ -145,16 +123,9 @@ describe("preview element select", () => {
         height: 80,
         assetSrc: sharedSrc,
         displayText: `<img src="${sharedSrc}" />`,
-        elementPath: "section.products > div.card-a > img.thumbnail:nth-of-type(1)",
-        domPath: "body > section.products > div.card-a > img.thumbnail",
-        ancestorPath: "section.products@ProductList > div.card-a > img.thumbnail",
         instanceId: "ops-a",
-        parentComponentHint: "ProductCard (ProductCard.tsx)",
-        nearbyText: "Premium Widget $29",
-        siblingIndex: 1,
-        siblingCount: 1,
         role: "img",
-        source: { file: "src/components/ProductCard.tsx", line: 24, framework: "react", component: "ProductCard" },
+        source: { file: "src/components/ProductCard.tsx", line: 24, column: 1, framework: "react", component: "ProductCard" },
       },
       previewUrl: "http://localhost:5173/",
       pathname: "/",
@@ -172,41 +143,23 @@ describe("preview element select", () => {
         height: 80,
         assetSrc: sharedSrc,
         displayText: `<img src="${sharedSrc}" />`,
-        elementPath: "section.products > div.card-b > img.thumbnail:nth-of-type(1)",
-        domPath: "body > section.products > div.card-b > img.thumbnail",
-        ancestorPath: "section.products@ProductList > div.card-b > img.thumbnail",
         instanceId: "ops-b",
-        parentComponentHint: "FeaturedCard (FeaturedCard.tsx)",
-        nearbyText: "Limited Offer Free shipping",
-        siblingIndex: 1,
-        siblingCount: 1,
         role: "img",
-        source: { file: "src/components/FeaturedCard.tsx", line: 31, framework: "react", component: "FeaturedCard" },
+        source: { file: "src/components/FeaturedCard.tsx", line: 31, column: 1, framework: "react", component: "FeaturedCard" },
       },
       previewUrl: "http://localhost:5173/",
       pathname: "/",
       sourceFiles: ["packages/app/src/components/FeaturedCard.tsx"],
     })
 
-    for (const prefix of [cardAPrefix, cardBPrefix]) {
-      expect(prefix).toContain("禁止在项目中全局搜索并替换该 URL")
-      expect(prefix).toContain("CDN/共享资源")
-      expect(prefix).toContain(sharedSrc)
-      expect(prefix).toContain("禁止全局 search-replace 该 URL")
-    }
+    expect(cardAPrefix).toContain("Source:\nsrc/components/ProductCard.tsx:24:1")
+    expect(cardAPrefix).toContain("Runtime ID:\nops-a")
 
-    expect(cardAPrefix).toContain("div.card-a > img.thumbnail")
-    expect(cardAPrefix).toContain("ProductCard")
-    expect(cardAPrefix).toContain("Premium Widget $29")
-    expect(cardAPrefix).toContain("packages/app/src/components/ProductCard.tsx")
-
-    expect(cardBPrefix).toContain("div.card-b > img.thumbnail")
-    expect(cardBPrefix).toContain("FeaturedCard")
-    expect(cardBPrefix).toContain("Limited Offer Free shipping")
-    expect(cardBPrefix).toContain("packages/app/src/components/FeaturedCard.tsx")
+    expect(cardBPrefix).toContain("Source:\nsrc/components/FeaturedCard.tsx:31:1")
+    expect(cardBPrefix).toContain("Runtime ID:\nops-b")
   })
 
-  test("buildPreviewElementPromptPrefix includes exact source mapping", () => {
+  test("buildPreviewElementPromptPrefix includes Source from loc", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
         selector: "#title",
@@ -216,19 +169,51 @@ describe("preview element select", () => {
         top: 24,
         width: 120,
         height: 32,
-        source: { file: "src/App.tsx", line: 18, framework: "react", component: "App" },
+        source: { file: "pages/HomePage.tsx", line: 108, column: 15, framework: "react", component: "HomePage" },
       },
       previewUrl: "http://localhost:5173/",
       pathname: "/",
-      sourceFiles: ["packages/app/src/App.tsx"],
+      sourceFiles: ["pages/HomePage.tsx"],
+      loc: {
+        file: "pages/HomePage.tsx",
+        startLine: 108,
+        startColumn: 15,
+        confidence: "exact",
+        framework: "react",
+      },
     })
 
-    expect(prefix).toContain("精确源映射：src/App.tsx:18")
-    expect(prefix).toContain("框架：react")
-    expect(prefix).toContain("组件：App")
+    expect(prefix).toContain("Framework: React")
+    expect(prefix).toContain("Source:\npages/HomePage.tsx:108:15")
+    expect(prefix).toContain("Element:\n<h1>\n  PetPick\n</h1>")
+    expect(prefix).toContain("Instruction:\n")
+    expect(prefix).not.toContain("精确源码位置")
   })
 
-  test("buildPreviewElementPromptPrefix guides whole-section edits", () => {
+  test("buildPreviewElementPromptPrefix formats Element with class multiline", () => {
+    const prefix = buildPreviewElementPromptPrefix({
+      element: {
+        selector: "h2.section-title",
+        tag: "h2",
+        text: "更提供完整地面系统",
+        left: 0,
+        top: 0,
+        width: 200,
+        height: 40,
+        className: "section-title",
+        source: { file: "pages/HomePage.tsx", line: 108, column: 15, framework: "react" },
+      },
+      previewUrl: "http://localhost:5173/",
+      pathname: "/",
+      sourceFiles: ["pages/HomePage.tsx"],
+    })
+
+    expect(prefix).toContain(
+      ["Element:", '<h2 class="section-title">', "  更提供完整地面系统", "</h2>"].join("\n"),
+    )
+  })
+
+  test("buildPreviewElementPromptPrefix allows empty runtime id", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
         selector: "section.hero",
@@ -238,8 +223,6 @@ describe("preview element select", () => {
         top: 0,
         width: 1200,
         height: 640,
-        elementPath: "section.hero",
-        domPath: "body > section.hero",
         source: { file: "src/components/Hero.tsx", line: 12, framework: "react", component: "Hero" },
       },
       previewUrl: "http://localhost:5173/",
@@ -247,13 +230,11 @@ describe("preview element select", () => {
       sourceFiles: ["packages/app/src/components/Hero.tsx"],
     })
 
-    expect(prefix).toContain("【区块编辑】")
-    expect(prefix).toContain("整个页面区块")
-    expect(prefix).toContain("区块摘要文本：Hero headline and copy")
-    expect(prefix).toContain("未选中子元素")
+    expect(prefix).toContain("Runtime ID:\n\n\nElement:")
+    expect(prefix).toContain("Element:\n<section>\n  Hero headline and copy\n</section>")
   })
 
-  test("buildPreviewElementPromptPrefix omits background-specific annotations", () => {
+  test("buildPreviewElementPromptPrefix omits legacy verbose fields", () => {
     const prefix = buildPreviewElementPromptPrefix({
       element: {
         selector: "div.hero",
@@ -266,7 +247,7 @@ describe("preview element select", () => {
         role: "background",
         assetSrc: "/assets/hero-bg.jpg",
         backgroundImage: 'url("/assets/hero-bg.jpg")',
-        displayText: '<div style="background-image:url("/assets/hero-bg.jpg")" class="hero" />',
+        displayText: '<div style="background-image:url(\'/assets/hero-bg.jpg\')" class="hero" />',
         elementPath: "section.hero > div.hero-bg",
         source: { file: "src/components/Hero.tsx", line: 8, framework: "react", component: "Hero" },
       },
@@ -275,10 +256,12 @@ describe("preview element select", () => {
       sourceFiles: ["packages/app/src/components/Hero.tsx"],
     })
 
+    expect(prefix).toContain("Framework: React")
+    expect(prefix).toContain("Source:\nsrc/components/Hero.tsx:8:1")
     expect(prefix).not.toContain("【背景图编辑】")
     expect(prefix).not.toContain("background-image：")
-    expect(prefix).not.toContain("媒体 URL：")
-    expect(prefix).not.toContain("【区块编辑】")
+    expect(prefix).not.toContain("预览 URL")
+    expect(prefix).not.toContain("相关候选文件")
   })
 })
 
@@ -415,7 +398,7 @@ describe("preview select deploy", () => {
     expect(strategy).toBe("next-app")
   })
 
-  test("resolvePreviewSelectDeployStrategy uses html injection for vite projects", async () => {
+  test("resolvePreviewSelectDeployStrategy uses vite-plugin for vite projects when server is stopped", async () => {
     const strategy = await resolvePreviewSelectDeployStrategy({
       structure: {
         kind: "node",
@@ -431,7 +414,7 @@ describe("preview select deploy", () => {
       readFile: async (path) => (path === "packages/app/vite.config.ts" ? "export default { plugins: [] }" : undefined),
     })
 
-    expect(strategy).toBe("fallback")
+    expect(strategy).toBe("vite-plugin")
   })
 
   test("resolvePreviewSelectDeployStrategy uses html fallback when vite server is already running", async () => {
@@ -460,29 +443,30 @@ describe("preview select deploy", () => {
     const twice = patchViteConfig(once)
 
     expect(once).toContain(PREVIEW_SELECT_VITE_PLUGIN_MARKER)
-    expect(once).toContain(PREVIEW_SELECT_VITE_PLUGIN_SOURCE ? "preview-select-proxy-plugin.js" : "")
+    expect(once).toContain("preview-select-proxy-plugin.js")
+    expect(once).toContain("opencodePreviewLocInject")
     expect(twice).toBe(once)
   })
 
   test("injectPickerTag re-injects after agent removes the script", () => {
     const original =
-      '<html><body><div class="hero"></div><script src="/__opencode_preview_select__.js?v=9" data-opencode-preview-select defer></script></body></html>'
+      '<html><body><div class="hero"></div><script src="/__opencode_preview_select__.js?v=12" data-opencode-preview-select defer></script></body></html>'
     const edited = '<html><body><div class="hero"></div></body></html>'
 
     expect(injectPickerTag(original, "html")).toBe(original)
     const reinjected = injectPickerTag(edited, "html")
     expect(reinjected).toContain(PREVIEW_SELECT_SCRIPT_MARKER)
-    expect(reinjected).toContain("/__opencode_preview_select__.js?v=9")
+    expect(reinjected).toContain("/__opencode_preview_select__.js?v=12")
     expect(reinjected).toContain('<div class="hero"></div>')
   })
 
   test("injectPickerTag upgrades stale picker version tags", () => {
     const stale =
-      '<html><body><script src="/__opencode_preview_select__.js?v=8" data-opencode-preview-select defer></script></body></html>'
+      '<html><body><script src="/__opencode_preview_select__.js?v=11" data-opencode-preview-select defer></script></body></html>'
     const upgraded = injectPickerTag(stale, "html")
 
-    expect(upgraded).toContain("/__opencode_preview_select__.js?v=9")
-    expect(upgraded).not.toContain("?v=8")
+    expect(upgraded).toContain("/__opencode_preview_select__.js?v=12")
+    expect(upgraded).not.toContain("?v=11")
     expect(upgraded.match(/data-opencode-preview-select/g)?.length).toBe(1)
   })
 
@@ -502,7 +486,7 @@ describe("preview select deploy", () => {
       readFile: async (path) => (path === "vite.config.ts" ? "export default { plugins: [] }" : undefined),
     })
 
-    expect(strategy).toBe("fallback")
+    expect(strategy).toBe("vite-plugin")
   })
 
   test("previewSelectDeployNeedsServerRestart only for refreshed vite-plugin with running server and config change", () => {
@@ -616,10 +600,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "packages/app/public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "9"'
+          return 'var PICKER_VERSION = "12"'
         }
         if (path === "packages/app/index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -646,10 +630,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "9"'
+          return 'var PICKER_VERSION = "12"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -736,10 +720,10 @@ describe("preview select deploy", () => {
       strategy: "static",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "9"'
+          return 'var PICKER_VERSION = "12"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=9" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },

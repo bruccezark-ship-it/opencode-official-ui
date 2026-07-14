@@ -62,6 +62,7 @@ import {
   PREVIEW_SELECT_LAYERS,
   PREVIEW_SELECT_PING,
   PREVIEW_SELECT_READY,
+  locSpanFromSource,
   resolvePreviewSourceFiles,
   resolveSelectionSourceFiles,
   type PreviewElementInfo,
@@ -71,6 +72,14 @@ import { canSupportPreviewSelect, ensurePreviewSelectDeployed } from "@/pages/se
 import { requestAgentStartPreviewServer } from "@/pages/session/preview-agent-start"
 import { normalizeDeployDirectory } from "@/pages/session/preview-write-host-files"
 import { PreviewSelectLayerPicker } from "@/pages/session/preview-select-layer-picker"
+import {
+  applyRefinedLocToElement,
+  extractSourceSnippet,
+  refineLocSpanFromAst,
+} from "@/pages/session/preview-ast-refine"
+import { enrichSourceWithLoc, isPreciseConfidence } from "@/pages/session/preview-source-map"
+import { jumpToPreviewLoc } from "@/pages/session/preview-loc-jump"
+import { useFile } from "@/context/file"
 
 const PREVIEW_SELECT_READY_TIMEOUT_MS = 8_000
 const PREVIEW_SELECT_READY_RETRY_MS = 1_500
@@ -144,10 +153,11 @@ export function WorkspacePreviewContent(props: {
   const layout = useLayout()
   const local = useLocal()
   const platform = usePlatform()
-  const { workspaceKey } = useSessionLayout()
+  const { workspaceKey, tabs } = useSessionLayout()
   const params = useParams<{ id?: string }>()
   const sync = useSync()
   const serverSync = useServerSync()
+  const file = useFile()
 
   const sdk = useSDK()
 
@@ -964,31 +974,92 @@ export function WorkspacePreviewContent(props: {
     }
   }
 
+  const jumpToSelectionLoc = (loc: NonNullable<PreviewElementSelection["loc"]>) => {
+    jumpToPreviewLoc(
+      {
+        tab: file.tab,
+        load: file.load,
+        setSelectedLines: file.setSelectedLines,
+        openTab: (tab) => tabs().open(tab),
+        setActiveTab: (tab) => tabs().setActive(tab),
+      },
+      loc,
+    )
+  }
+
   const applyElementSelection = (element: PreviewElementInfo, pathname: string) => {
-    const sessionID = params.id
-    const url = activeUrl()
-    const structure = projectStructure()
-    if (!sessionID || !url) return
+    void (async () => {
+      const sessionID = params.id
+      const url = activeUrl()
+      const structure = projectStructure()
+      if (!sessionID || !url) return
 
-    const fallback = structure ? resolvePreviewSourceFiles({ url, structure }) : []
-    const sourceFiles =
-      structure && element.source?.file
-        ? resolveSelectionSourceFiles({ structure, element, fallbackFiles: fallback })
-        : fallback
+      let nextElement = element
+      if (nextElement.source?.file) {
+        nextElement = {
+          ...nextElement,
+          source: enrichSourceWithLoc(nextElement.source),
+        }
+      }
 
-    const selection: PreviewElementSelection = {
-      element,
-      previewUrl: url,
-      pathname,
-      sourceFiles,
-    }
+      let loc = locSpanFromSource(nextElement.source, structure)
+      let snippet: string | undefined
 
-    previewSelection.set(selection)
-    exitSelectMode()
-    requestAnimationFrame(() => {
-      const editor = document.querySelector('[data-component="prompt-input"]') as HTMLElement | null
-      editor?.focus()
-    })
+      const candidateFile = loc?.file ?? nextElement.source?.file
+      if (candidateFile && structure) {
+        try {
+          const code = await readWorktreeFile(candidateFile)
+          if (code) {
+            if (!isPreciseConfidence(loc?.confidence)) {
+              const refined = refineLocSpanFromAst({
+                code,
+                file: candidateFile,
+                element: nextElement,
+                structure,
+              })
+              if (refined) {
+                loc = refined
+                nextElement = applyRefinedLocToElement(nextElement, refined)
+              }
+            }
+            if (loc) snippet = extractSourceSnippet(code, loc, 8)
+          }
+        } catch {
+          // refine is best-effort; keep runtime/heuristic loc
+        }
+      }
+
+      const fallback = structure ? resolvePreviewSourceFiles({ url, structure }) : []
+      let sourceFiles =
+        structure && nextElement.source?.file
+          ? resolveSelectionSourceFiles({ structure, element: nextElement, fallbackFiles: fallback })
+          : fallback
+
+      if (loc && isPreciseConfidence(loc.confidence)) {
+        sourceFiles = [loc.file]
+      }
+
+      const selection: PreviewElementSelection = {
+        element: nextElement,
+        previewUrl: url,
+        pathname,
+        sourceFiles,
+        loc,
+        snippet,
+      }
+
+      previewSelection.set(selection)
+      exitSelectMode()
+
+      if (loc) {
+        jumpToSelectionLoc(loc)
+      }
+
+      requestAnimationFrame(() => {
+        const editor = document.querySelector('[data-component="prompt-input"]') as HTMLElement | null
+        editor?.focus()
+      })
+    })()
   }
 
   const chooseLayer = (layer: PreviewElementInfo) => {

@@ -273,7 +273,24 @@ export async function resolvePreviewSelectDeployStrategy(input: {
     }
   }
 
-  // Vite and other node projects: inject via index.html / layout entry (works before and after dev-server start).
+  // Prefer vite-plugin (picker HTML inject + JSX loc AST inject) when a Vite config exists and
+  // the server is not yet running so the plugin loads on cold start. When the server is already
+  // running, fall back to index.html injection so picker works immediately without restart.
+  const hasVite =
+    Boolean(structure.viteConfig) ||
+    Boolean(script && /\bvite\b/.test(script)) ||
+    Boolean(structure.packageJson?.dependencies?.vite || structure.packageJson?.devDependencies?.vite)
+
+  if (hasVite) {
+    for (const path of viteConfigPaths(structure)) {
+      if (await readFile(path)) {
+        if (input.serverRunning) return "fallback"
+        return "vite-plugin"
+      }
+    }
+  }
+
+  // Other node projects: inject via index.html / layout entry.
   return "fallback"
 }
 

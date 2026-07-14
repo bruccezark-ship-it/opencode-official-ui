@@ -68,6 +68,9 @@ import { createPromptSubmit, type FollowupDraft } from "./prompt-input/submit"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PreviewElementChip } from "./prompt-input/preview-element-chip"
+import { jumpToPreviewLoc } from "@/pages/session/preview-loc-jump"
+import { locSpanFromSource } from "@/pages/session/preview-source-map"
+import type { PreviewElementSelection } from "@/pages/session/preview-element-select"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
@@ -219,6 +222,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const previewElementSelection = layout.previewElementSelection(() => params.id)
   const platform = usePlatform()
   const tabs = () => props.controls.session.tabs
+
+  const jumpToPreviewSelection = (selection: PreviewElementSelection) => {
+    const loc = selection.loc ?? locSpanFromSource(selection.element.source)
+    if (!loc) return
+    jumpToPreviewLoc(
+      {
+        tab: files.tab,
+        load: files.load,
+        setSelectedLines: files.setSelectedLines,
+        openTab: (tab) => tabs().open(tab),
+        setActiveTab: (tab) => tabs().setActive(tab),
+      },
+      loc,
+    )
+  }
+
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
   let scrollRef!: HTMLDivElement
@@ -1575,6 +1594,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       selection={selection()}
                       removeLabel={language.t("session.preview.select.remove")}
                       onRemove={() => previewElementSelection.clear()}
+                      onJump={jumpToPreviewSelection}
                     />
                   </div>
                 )}
@@ -1783,6 +1803,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     selection={selection()}
                     removeLabel={language.t("session.preview.select.remove")}
                     onRemove={() => previewElementSelection.clear()}
+                    onJump={jumpToPreviewSelection}
                   />
                 </div>
               )}
