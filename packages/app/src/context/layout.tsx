@@ -28,7 +28,11 @@ export type { ProjectAvatarVariant }
 const AVATAR_COLOR_KEYS = ["pink", "mint", "orange", "purple", "cyan", "lime"] as const
 const DEFAULT_SIDEBAR_WIDTH = 344
 const DEFAULT_FILE_TREE_WIDTH = 200
-const DEFAULT_SESSION_WIDTH = 600
+/** Preferred width of the session/message panel (left) in the workspace split. */
+const DEFAULT_SESSION_WIDTH = 440
+/** Legacy default when `session.width` meant the preview panel instead. */
+const LEGACY_SESSION_PREVIEW_WIDTH = 600
+const SESSION_PANEL_WIDTH_MAX = 560
 const DEFAULT_TERMINAL_HEIGHT = 280
 const DEFAULT_REVIEW_PANEL_OPENED = false
 export type AvatarColorKey = (typeof AVATAR_COLOR_KEYS)[number]
@@ -256,10 +260,23 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         return next
       })()
 
+      const session = value.session
+      const migratedSession = (() => {
+        if (!isRecord(session)) return session
+        if (typeof session.width !== "number") return session
+        // `session.width` previously stored the preview panel width (default 600).
+        // It now stores the left message panel width — remap legacy values.
+        if (session.width === LEGACY_SESSION_PREVIEW_WIDTH || session.width > SESSION_PANEL_WIDTH_MAX) {
+          return { ...session, width: DEFAULT_SESSION_WIDTH }
+        }
+        return session
+      })()
+
       if (
         migratedSidebar === sidebar &&
         migratedReview === review &&
         migratedFileTree === fileTree &&
+        migratedSession === session &&
         migratedSessionTabs === value.sessionTabs &&
         sessionView === value.sessionView
       ) {
@@ -271,6 +288,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         sidebar: migratedSidebar,
         review: migratedReview,
         fileTree: migratedFileTree,
+        session: migratedSession,
         sessionTabs: migratedSessionTabs,
         sessionView,
       }

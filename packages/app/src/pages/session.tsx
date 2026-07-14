@@ -57,7 +57,13 @@ import { createSessionTabs } from "@/pages/session/helpers"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { useSessionLayout } from "@/pages/session/session-layout"
-import { WorkspacePreviewPanel } from "@/pages/session/workspace-preview-panel"
+import {
+  PREVIEW_WIDTH_MIN,
+  SESSION_PANEL_MAX,
+  SESSION_PANEL_MIN,
+  WorkspacePreviewPanel,
+} from "@/pages/session/workspace-preview-panel"
+import { ResizeHandle } from "@opencode-ai/ui/resize-handle"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { useSessionCommands } from "@/pages/session/use-session-commands"
@@ -1190,6 +1196,19 @@ export default function Page() {
     },
   )
 
+  const sessionPanelWidth = createMemo(() => {
+    const preferred = layout.session.width()
+    const total = splitWidth()
+    if (total <= 0) return preferred
+    const maxSession = Math.max(SESSION_PANEL_MIN, total - PREVIEW_WIDTH_MIN)
+    return Math.max(SESSION_PANEL_MIN, Math.min(preferred, maxSession, SESSION_PANEL_MAX))
+  })
+  const sessionResizeMax = createMemo(() => {
+    const total = splitWidth()
+    if (total <= 0) return SESSION_PANEL_MAX
+    return Math.max(SESSION_PANEL_MIN, Math.min(SESSION_PANEL_MAX, total - PREVIEW_WIDTH_MIN))
+  })
+
   const { clearMessageHash, scrollToMessage } = useSessionHashScroll({
     sessionKey,
     sessionID: () => params.id,
@@ -1382,7 +1401,22 @@ export default function Page() {
         }}
       >
         <div ref={splitRef} class="flex-1 min-h-0 flex min-w-0">
-          <div class="relative flex flex-col min-h-0 h-full min-w-0 flex-1 basis-[380px]">
+          <div
+            class="relative flex flex-col min-h-0 h-full min-w-0"
+            classList={{
+              "shrink-0": isDesktop(),
+              "flex-1": !isDesktop(),
+            }}
+            style={
+              isDesktop()
+                ? {
+                    width: `${sessionPanelWidth()}px`,
+                    "flex-basis": `${sessionPanelWidth()}px`,
+                    "max-width": `${sessionPanelWidth()}px`,
+                  }
+                : undefined
+            }
+          >
             {settings.general.newLayoutDesigns() ? (
               <Show when={sessionPanelKey()} keyed>
                 {(_) => (
@@ -1396,8 +1430,20 @@ export default function Page() {
                 {sessionPanelContent()}
               </SessionPanelFrame>
             )}
+            <Show when={isDesktop()}>
+              <div class="absolute top-0 bottom-0 -right-1 z-10">
+                <ResizeHandle
+                  direction="horizontal"
+                  edge="end"
+                  size={sessionPanelWidth()}
+                  min={SESSION_PANEL_MIN}
+                  max={sessionResizeMax()}
+                  onResize={(next) => layout.session.resize(next)}
+                />
+              </div>
+            </Show>
           </div>
-          <WorkspacePreviewPanel splitWidth={splitWidth()} />
+          <WorkspacePreviewPanel />
         </div>
       </div>
     </SessionRouteFrame>

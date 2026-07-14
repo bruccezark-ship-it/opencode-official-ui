@@ -119,6 +119,15 @@ const clearAuthToken = () => {
   history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash)
 }
 
+/** Clear a stuck persisted default server via ?clearDefaultServer=1 */
+const clearDefaultServerFromQuery = () => {
+  const params = new URLSearchParams(location.search)
+  if (!params.has("clearDefaultServer")) return
+  writeDefaultServerUrl(null)
+  params.delete("clearDefaultServer")
+  history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash)
+}
+
 const platform: Platform = {
   platform: "web",
   version: pkg.version,
@@ -154,6 +163,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
 }
 
 if (root instanceof HTMLElement) {
+  clearDefaultServerFromQuery()
   const auth = authFromToken(new URLSearchParams(location.search).get("auth_token"))
   clearAuthToken()
   const server: ServerConnection.Http = {
@@ -172,7 +182,9 @@ if (root instanceof HTMLElement) {
             defaultServer={ServerConnection.Key.make(getDefaultUrl())}
             canonicalLocalServer={ServerConnection.key(server)}
             servers={[server]}
-            disableHealthCheck
+            // Keep health checks enabled. A persisted remote default (e.g. after
+            // setting 82.x as default) that is down or returns 401 would otherwise
+            // skip ConnectionGate and leave the home route spinning forever.
           />
         </AppBaseProviders>
       </PlatformProvider>

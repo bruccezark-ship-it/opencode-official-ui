@@ -1,5 +1,5 @@
 import { createSimpleContext } from "@opencode-ai/ui/context"
-import { type Accessor, batch, createMemo } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import { pathKey } from "@/utils/path-key"
@@ -298,6 +298,20 @@ export function nextServerAfterRemoval(
   return next ? ServerConnection.key(next) : fallback
 }
 
+/** Clamp a preferred active key to a server that actually exists in the resolved list. */
+export function resolveActiveServerKey(
+  preferred: ServerConnection.Key,
+  servers: ServerConnection.Any[],
+  fallback?: ServerConnection.Key,
+) {
+  if (servers.some((server) => ServerConnection.key(server) === preferred)) return preferred
+  if (fallback && servers.some((server) => ServerConnection.key(server) === fallback)) return fallback
+  const local = servers.find((server) => ServerConnection.local(server))
+  if (local) return ServerConnection.key(local)
+  const first = servers[0]
+  return first ? ServerConnection.key(first) : preferred
+}
+
 export const { use: useServer, provider: ServerProvider } = createSimpleContext({
   name: "Server",
   gate: true,
@@ -328,6 +342,17 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
 
     const [state, setState] = createStore({
       active: props.defaultServer,
+    })
+
+    const resolvedActive = createMemo(() =>
+      resolveActiveServerKey(state.active, allServers(), props.canonicalLocalServer),
+    )
+
+    // Persist the clamped key so a dangling defaultServerUrl cannot keep
+    // reappearing as state.active after subsequent setActive/list changes.
+    createEffect(() => {
+      const next = resolvedActive()
+      if (next !== state.active) setState("active", next)
     })
 
     function setActive(input: ServerConnection.Key) {
@@ -364,7 +389,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       { promise: ready.promise },
     )
 
-    const scope = (key = state.active) => ServerScope.fromServerKey(key, props.canonicalLocalServer)
+    const scope = (key = resolvedActive()) => ServerScope.fromServerKey(key, props.canonicalLocalServer)
     const projects = createServerProjects({ scope, store, setStore })
     const projectStores = new Map<ServerConnection.Key, ReturnType<typeof createServerProjects>>()
     const projectsForServer = (key: ServerConnection.Key) => {
@@ -375,7 +400,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       return next
     }
     const current: Accessor<ServerConnection.Any | undefined> = createMemo(
-      () => allServers().find((s) => ServerConnection.key(s) === state.active) ?? allServers()[0],
+      () => allServers().find((s) => ServerConnection.key(s) === resolvedActive()) ?? allServers()[0],
     )
     const isLocal = createMemo(() => ServerConnection.local(current()))
 
@@ -383,7 +408,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       ready: isReady,
       isLocal,
       get key() {
-        return state.active
+        return resolvedActive()
       },
       get name() {
         return serverName(current())

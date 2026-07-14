@@ -1,9 +1,10 @@
 ;(function () {
   var key = "opencode-theme-id"
-  var themeId = localStorage.getItem(key) || "oc-2"
+  var themeId = localStorage.getItem(key) || "vesper"
 
-  if (themeId === "oc-1") {
-    themeId = "oc-2"
+  // Only Vesper ships; migrate any legacy / removed theme ID.
+  if (themeId !== "vesper") {
+    themeId = "vesper"
     localStorage.setItem(key, themeId)
     localStorage.removeItem("opencode-theme-css-light")
     localStorage.removeItem("opencode-theme-css-dark")
@@ -20,8 +21,6 @@
   // Update theme-color meta tag to match app color scheme
   var metas = document.querySelectorAll("meta[name='theme-color']")
   if (metas.length > 0) metas[0].setAttribute("content", isDark ? "#080808" : "#fafafa")
-
-  if (themeId === "oc-2") return
 
   var css = localStorage.getItem("opencode-theme-css-" + mode)
   if (css) {

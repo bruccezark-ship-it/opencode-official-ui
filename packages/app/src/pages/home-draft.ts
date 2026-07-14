@@ -1,4 +1,3 @@
-import { startTransition } from "solid-js"
 import { base64Encode } from "@opencode-ai/core/util/encode"
 import type { DraftTab, Tab } from "@/context/tabs"
 import type { useGlobal } from "@/context/global"
@@ -7,6 +6,7 @@ import type { useTabs } from "@/context/tabs"
 import { ServerConnection, type ServerConnection as ServerConn } from "@/context/server"
 import { latestRootSession } from "@/pages/layout/helpers"
 import { pathKey } from "@/utils/path-key"
+import { sessionHref } from "@/utils/session-route"
 
 export const homeDraftHref = (draftID: string) => `/?draftId=${encodeURIComponent(draftID)}`
 
@@ -100,6 +100,19 @@ export function workspaceHref(directory: string) {
 }
 
 /**
+ * Decide where opening a home project should land.
+ * Prefer an existing root session; otherwise the project workspace route.
+ */
+export function resolveHomeProjectOpenTarget(input: {
+  server: ServerConnection.Key
+  directory: string
+  sessionId?: string
+}) {
+  if (input.sessionId) return sessionHref(input.server, input.sessionId)
+  return workspaceHref(input.directory)
+}
+
+/**
  * Open a home project and enter its workspace.
  * Reuses an existing root session when available; otherwise opens the project workspace.
  */
@@ -126,7 +139,11 @@ export async function openHomeProjectWorkspace(input: {
   input.layout.projects.open(directory, { exact: true })
   ctx.projects.open(directory)
   ctx.projects.touch(directory)
-  registerHomeWorkspace(input.layout, input.global, input.conn, directory)
+  // Do NOT set selection.directory while still on the home route. HomeRouteContent
+  // watches that field and will create/switch a project draft, stealing navigation
+  // away from the workspace (especially visible after a server switch when sessions
+  // load quickly with an empty list).
+  input.layout.home.setSelection({ server: key })
 
   const directories = projectDirectories(ctx, directory)
   for (const dir of directories) {
@@ -140,13 +157,12 @@ export async function openHomeProjectWorkspace(input: {
   )
   if (latest) {
     const tab = input.tabs.addSessionTab({ server: key, sessionId: latest.id })
-    startTransition(() => {
-      input.tabs.select(tab)
-    })
+    // Navigate immediately — startTransition can lose to the home draft redirect.
+    input.tabs.select(tab)
     return
   }
 
-  const href = workspaceHref(directory)
+  const href = resolveHomeProjectOpenTarget({ server: key, directory })
   if (input.navigate) {
     input.navigate(href)
     return

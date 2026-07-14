@@ -921,6 +921,8 @@ export const dict = {
 
   "app.server.unreachable": "无法连接到 {{server}}",
   "app.server.retrying": "正在自动重试...",
+  "app.server.unauthorized": "该服务器需要登录认证。请在「管理服务器」中填写用户名/密码，或切换到其他服务器。",
+  "app.server.useLocal": "使用本地服务器",
   "app.server.otherServers": "其他服务器",
   "dialog.server.add.usernamePlaceholder": "用户名",
   "dialog.server.add.passwordPlaceholder": "密码",

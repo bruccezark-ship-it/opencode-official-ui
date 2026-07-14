@@ -4,7 +4,18 @@ import { createSdkForServer } from "./server"
 import { Accessor, createEffect, onCleanup } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 
-export type ServerHealth = { healthy: boolean; version?: string }
+export type ServerHealth = { healthy: boolean; version?: string; unauthorized?: boolean }
+
+function isUnauthorized(error: unknown) {
+  if (!error || typeof error !== "object") return false
+  const status = "status" in error ? Number((error as { status?: unknown }).status) : undefined
+  if (status === 401) return true
+  const message =
+    "message" in error && typeof (error as { message?: unknown }).message === "string"
+      ? (error as { message: string }).message
+      : String(error)
+  return /\b401\b|unauthorized|not authorized|authentication/i.test(message)
+}
 
 interface CheckServerHealthOptions {
   timeoutMs?: number
@@ -77,10 +88,13 @@ export async function checkServerHealth(
   const retryCount = opts?.retryCount ?? defaultRetryCount
   const retryDelayMs = opts?.retryDelayMs ?? defaultRetryDelayMs
   const next = (count: number, error: unknown) => {
+    if (isUnauthorized(error)) return Promise.resolve({ healthy: false, unauthorized: true } as const)
     if (count >= retryCount || !retryable(error, signal)) return Promise.resolve({ healthy: false } as const)
     return wait(retryDelayMs * (count + 1), signal)
       .then(() => attempt(count + 1))
-      .catch(() => ({ healthy: false }))
+      .catch((err) =>
+        isUnauthorized(err) ? { healthy: false, unauthorized: true } : { healthy: false },
+      )
   }
   const attempt = (count: number): Promise<ServerHealth> =>
     createSdkForServer({
@@ -89,7 +103,10 @@ export async function checkServerHealth(
       signal,
     })
       .global.health()
-      .then((x) => (x.error ? next(count, x.error) : { healthy: x.data?.healthy === true, version: x.data?.version }))
+      .then((x) => {
+        if (x.error) return next(count, x.error)
+        return { healthy: x.data?.healthy === true, version: x.data?.version }
+      })
       .catch((error) => next(count, error))
   return attempt(0).finally(() => timeout?.clear?.())
 }

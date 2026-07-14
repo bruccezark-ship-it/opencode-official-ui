@@ -136,7 +136,8 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     const activeSession = createMemo(() => params.id)
 
     const ensure = (key: ServerConnection.Key) => {
-      const conn = global.servers.list().find((item) => ServerConnection.key(item) === key)
+      const conn =
+        global.servers.list().find((item) => ServerConnection.key(item) === key) ?? server.current
       if (!conn) throw new Error(`Notification server not found: ${key}`)
       const ctx = global.ensureServerCtx(conn)
       const existing = states.get(ctx.sdk.scope)
@@ -161,8 +162,10 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       return root.state
     }
 
+    // Only preload the active server. Other servers start on ensureServerState()
+    // (e.g. home badges) so we do not open an SSE stream per listed server on boot.
     createEffect(() => {
-      global.servers.list().forEach((conn) => ensure(ServerConnection.key(conn)))
+      ensure(activeServer())
     })
 
     createEffect(() => {
@@ -384,6 +387,7 @@ function createServerNotificationState(input: {
     })
   }
 
+  const releaseEvents = serverSDK().event.retain()
   const unsub = serverSDK().event.listen((e) => {
     const event = e.details
     if (event.type !== "session.idle" && event.type !== "session.error") return
@@ -399,6 +403,7 @@ function createServerNotificationState(input: {
   onCleanup(() => {
     meta.disposed = true
     unsub()
+    releaseEvents()
   })
 
   return {

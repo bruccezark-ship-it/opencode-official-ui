@@ -52,7 +52,7 @@ import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
 import { ErrorPage } from "./pages/error"
-import { useCheckServerHealth } from "./utils/server-health"
+import { checkServerHealth as checkServerHealthRaw } from "./utils/server-health"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
 import { pathKey } from "@/utils/path-key"
 
@@ -584,29 +584,59 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
 
 function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; startup?: Promise<void> }>) {
   const server = useServer()
-  const checkServerHealth = useCheckServerHealth()
+  const platform = usePlatform()
+  const fetcher = platform.fetch ?? globalThis.fetch
 
   const [checkMode, setCheckMode] = createSignal<"blocking" | "background">("blocking")
+  const [failReason, setFailReason] = createSignal<{ unauthorized?: boolean } | undefined>()
+
+  // Drop a persisted default that no longer exists in the server list (common after
+  // setting a remote as default then removing it / opening a clean session).
+  createEffect(() => {
+    const known = new Set(server.list.map((conn) => ServerConnection.key(conn)))
+    void platform.getDefaultServer?.().then((stored) => {
+      if (stored && !known.has(stored)) void platform.setDefaultServer?.(null)
+    })
+  })
+
+  // Re-run the gate whenever the active server changes (e.g. switching to a remote).
+  // Previously the check only ran once on mount, so a failed remote switch left the
+  // home route spinning forever waiting for path bootstrap that never arrives.
+  createEffect(() => {
+    server.key
+    setCheckMode("blocking")
+    setFailReason(undefined)
+  })
 
   // performs repeated health check with a grace period for
   // non-http connections, otherwise fails instantly
-  const [startupHealthCheck, healthCheckActions] = createResource(() =>
-    props.disableHealthCheck
-      ? true
-      : Effect.gen(function* () {
-          if (!server.current) return true
-          const { http, type } = server.current
+  const [startupHealthCheck, healthCheckActions] = createResource(
+    () => (props.disableHealthCheck ? ("off" as const) : server.key),
+    (key) =>
+      key === "off"
+        ? Promise.resolve(true)
+        : Effect.gen(function* () {
+            const current = server.current
+            if (!current) return true
+            const { http, type } = current
 
-          while (true) {
-            const res = yield* Effect.promise(() => checkServerHealth(http))
-            if (res.healthy) return true
-            if (checkMode() === "background" || type === "http") return false
-          }
-        }).pipe(
-          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
-          Effect.ensuring(Effect.sync(() => setCheckMode("background"))),
-          Effect.runPromise,
-        ),
+            while (true) {
+              // Short timeout so a slow/unreachable remote cannot freeze the splash.
+              const res = yield* Effect.promise(() =>
+                checkServerHealthRaw(http, fetcher, { timeoutMs: 3_000, retryCount: 1 }),
+              )
+              if (res.healthy) {
+                setFailReason(undefined)
+                return true
+              }
+              setFailReason({ unauthorized: res.unauthorized === true })
+              if (checkMode() === "background" || type === "http") return false
+            }
+          }).pipe(
+            Effect.timeoutOrElse({ duration: "6 seconds", orElse: () => Effect.succeed(false) }),
+            Effect.ensuring(Effect.sync(() => setCheckMode("background"))),
+            Effect.runPromise,
+          ),
   )
   const checking = createMemo(
     () => checkMode() === "blocking" && ["unresolved", "pending"].includes(startupHealthCheck.state),
@@ -630,13 +660,13 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; start
           when={startupHealthCheck.latest}
           fallback={
             <ConnectionError
+              unauthorized={failReason()?.unauthorized === true}
               onRetry={() => {
                 if (checkMode() === "background") void healthCheckActions.refetch()
               }}
               onServerSelected={(key) => {
                 setCheckMode("blocking")
                 server.setActive(key)
-                void healthCheckActions.refetch()
               }}
             />
           }
@@ -653,16 +683,31 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; start
   )
 }
 
-function ConnectionError(props: { onRetry?: () => void; onServerSelected?: (key: ServerConnection.Key) => void }) {
+function ConnectionError(props: {
+  unauthorized?: boolean
+  onRetry?: () => void
+  onServerSelected?: (key: ServerConnection.Key) => void
+}) {
   const language = useLanguage()
   const server = useServer()
+  const platform = usePlatform()
   const others = () => server.list.filter((s) => ServerConnection.key(s) !== server.key)
+  const local = () => server.list.find((s) => ServerConnection.local(s))
   const name = createMemo(() => server.name || server.key)
   const serverToken = "\u0000server\u0000"
   const unreachable = createMemo(() => language.t("app.server.unreachable", { server: serverToken }).split(serverToken))
 
-  const timer = setInterval(() => props.onRetry?.(), 1000)
+  // Slow down automatic retries — a remote that returns 401 will never recover
+  // without credentials, and 1s polling feels like an endless "connecting" state.
+  const timer = setInterval(() => props.onRetry?.(), props.unauthorized ? 15_000 : 3_000)
   onCleanup(() => clearInterval(timer))
+
+  const useLocal = async () => {
+    const conn = local()
+    if (!conn) return
+    await platform.setDefaultServer?.(null)
+    props.onServerSelected?.(ServerConnection.key(conn))
+  }
 
   return (
     <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base gap-6 p-6">
@@ -673,8 +718,19 @@ function ConnectionError(props: { onRetry?: () => void; onServerSelected?: (key:
           <span class="text-text-strong font-medium">{name()}</span>
           {unreachable()[1]}
         </p>
-        <p class="mt-1 text-12-regular text-text-weak">{language.t("app.server.retrying")}</p>
+        <p class="mt-1 text-12-regular text-text-weak">
+          {props.unauthorized ? language.t("app.server.unauthorized") : language.t("app.server.retrying")}
+        </p>
       </div>
+      <Show when={local()}>
+        <button
+          type="button"
+          class="h-9 px-4 rounded-md bg-surface-base hover:bg-surface-raised-base-hover text-14-regular text-text-strong"
+          onClick={() => void useLocal()}
+        >
+          {language.t("app.server.useLocal")}
+        </button>
+      </Show>
       <Show when={others().length > 0}>
         <div class="flex flex-col gap-2 w-full max-w-sm">
           <span class="text-12-regular text-text-base text-center">{language.t("app.server.otherServers")}</span>

@@ -158,6 +158,8 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     heartbeat = undefined
   }
 
+  let consumers = 0
+
   const start = () => {
     if (started) return run
     started = true
@@ -236,9 +238,25 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     clearHeartbeat()
   }
 
+  const retain = () => {
+    consumers += 1
+    if (consumers === 1) void start()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      consumers = Math.max(0, consumers - 1)
+      if (consumers === 0) stop()
+    }
+  }
+
   onMount(() => {
     makeEventListener(window, "pagehide", stop)
-    makeEventListener(window, "pageshow", (event) => resumeStreamAfterPageShow(event, start))
+    makeEventListener(window, "pageshow", (event) =>
+      resumeStreamAfterPageShow(event, () => {
+        if (consumers > 0) void start()
+      }),
+    )
     makeEventListener(document, "visibilitychange", () => {
       if (document.visibilityState !== "visible") return
       if (!started) return
@@ -248,6 +266,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
   })
 
   onCleanup(() => {
+    consumers = 0
     stop()
     abort.abort()
     flush()
@@ -268,6 +287,8 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
       on: emitter.on.bind(emitter),
       listen: emitter.listen.bind(emitter),
       start,
+      stop,
+      retain,
     },
     createClient(opts: Omit<Parameters<typeof createSdkForServer>[0], "server" | "fetch">) {
       return createSdkForServer({

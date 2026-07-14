@@ -324,6 +324,8 @@ export const dict = {
 
   "app.server.unreachable": "Could not reach {{server}}",
   "app.server.retrying": "Retrying automatically...",
+  "app.server.unauthorized": "This server requires authentication. Add the username/password, or switch to another server.",
+  "app.server.useLocal": "Use local server",
   "app.server.otherServers": "Other servers",
 
   "dialog.server.title": "Servers",

@@ -5,6 +5,7 @@ import {
   createServerProjects,
   migrateCanonicalLocalServerState,
   nextServerAfterRemoval,
+  resolveActiveServerKey,
   resolveServerList,
   ServerConnection,
 } from "./server"
@@ -93,6 +94,23 @@ test("active server removal falls back across built-in and persisted servers", (
       ServerConnection.Key.make("sidecar"),
     ),
   ).toBe(ServerConnection.Key.make("sidecar"))
+})
+
+test("resolveActiveServerKey clamps dangling defaults to a known server", () => {
+  const local = { type: "http", http: { url: "http://localhost:4096" } } as const
+  const remote = { type: "http", http: { url: "http://82.157.113.110:4096" } } as const
+
+  expect(
+    resolveActiveServerKey(
+      ServerConnection.Key.make("http://82.157.113.110:4096"),
+      [local],
+      ServerConnection.Key.make("http://localhost:4096"),
+    ),
+  ).toBe(ServerConnection.Key.make("http://localhost:4096"))
+
+  expect(
+    resolveActiveServerKey(ServerConnection.Key.make("http://82.157.113.110:4096"), [local, remote]),
+  ).toBe(ServerConnection.Key.make("http://82.157.113.110:4096"))
 })
 
 describe("createServerProjects", () => {
