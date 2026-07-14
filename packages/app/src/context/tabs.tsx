@@ -12,6 +12,12 @@ import { sessionHref } from "@/utils/session-route"
 import { pathKey } from "@/utils/path-key"
 import { createTabMemory } from "./tab-memory"
 import { nextTabAfterClose, pushClosedTab, removeClosedTabs, takeClosedTab, type ClosedTab } from "./closed-tabs"
+import {
+  locationHref,
+  planServerSwitchNavigation,
+  resolveServerSwitchTarget,
+  routeServerKey,
+} from "./server-switch"
 
 export type SessionTab = {
   type: "session"
@@ -31,6 +37,8 @@ export type Tab = SessionTab | DraftTab
 
 type RecentTab = {
   key?: string
+  /** Last pathname+search visited while using each server. */
+  routeByServer?: Record<string, string>
 }
 
 export const draftHref = (draftID: string) => `/?draftId=${encodeURIComponent(draftID)}`
@@ -64,7 +72,10 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       },
       createStore<Tab[]>([]),
     )
-    const [recent, setRecent, , recentReady] = persisted(Persist.window("tabs.recent"), createStore<RecentTab>({}))
+    const [recent, setRecent, , recentReady] = persisted(
+      Persist.window("tabs.recent"),
+      createStore<RecentTab>({ routeByServer: {} }),
+    )
     const [closed, setClosed, , closedReady] = persisted(Persist.window("tabs.closed"), createStore<ClosedTab[]>([]))
 
     const params = useParams()
@@ -75,6 +86,8 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const closing = new Set<string>()
     let recentWrite = 0
     let recentValue: string | undefined
+    let routeWrite = 0
+    let routeTrackPaused = 0
 
     const recentKey = () => (recentWrite ? recentValue : recent.key)
 
@@ -88,6 +101,24 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       void recentReady.promise?.then(() => {
         if (write === recentWrite) setRecent("key", key)
       })
+    }
+
+    const setServerRoute = (key: ServerConnection.Key, href: string) => {
+      const write = ++routeWrite
+      const apply = () => {
+        if (write !== routeWrite) return
+        if (recent.routeByServer?.[key] === href) return
+        if (!recent.routeByServer) {
+          setRecent("routeByServer", { [key]: href })
+          return
+        }
+        setRecent("routeByServer", key, href)
+      }
+      if (recentReady()) {
+        apply()
+        return
+      }
+      void recentReady.promise?.then(apply)
     }
 
     const updateClosed = (update: (stack: ClosedTab[]) => ClosedTab[]) => {
@@ -116,6 +147,18 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         setStore(() => next)
       }
       if (recent.key && !next.some((tab) => tabKey(tab) === recent.key)) setRecentKey(undefined)
+      const routes = recent.routeByServer
+      if (!routes) return
+      let changed = false
+      const pruned: Record<string, string> = {}
+      for (const [key, href] of Object.entries(routes)) {
+        if (!servers.has(key as ServerConnection.Key)) {
+          changed = true
+          continue
+        }
+        pruned[key] = href
+      }
+      if (changed) setRecent("routeByServer", pruned)
     })
 
     createEffect(() => {
@@ -125,9 +168,25 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       if (next.length !== closed.length) setClosed(() => next)
     })
 
+    createEffect(() => {
+      if (!recentReady() || routeTrackPaused) return
+      const href = locationHref(location.pathname, location.search)
+      const owner = routeServerKey({
+        pathname: location.pathname,
+        search: location.search,
+        active: server.key,
+        tabs: store,
+      })
+      // Skip ambiguous routes so a mid-switch active change cannot attribute
+      // another server's session URL to the newly selected server.
+      if (!owner) return
+      setServerRoute(owner, href)
+    })
+
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
       setRecentKey(tabKey(tab))
+      setServerRoute(tab.server, href)
       navigate(href)
     }
 
@@ -146,6 +205,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         )
         if (nextTab === null) {
           setRecentKey(undefined)
+          setServerRoute(tab.server, "/")
           navigate("/")
         }
         if (nextTab) navigateTab(nextTab)
@@ -155,6 +215,44 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     }
 
     const actions = {
+      switchToServer(key: ServerConnection.Key) {
+        if (key === server.key) return
+        if (!recentReady()) {
+          void recentReady.promise?.then(() => actions.switchToServer(key))
+          return
+        }
+        const href = locationHref(location.pathname, location.search)
+        const owner =
+          routeServerKey({
+            pathname: location.pathname,
+            search: location.search,
+            active: server.key,
+            tabs: store,
+          }) ?? server.key
+        setServerRoute(owner, href)
+        const target = resolveServerSwitchTarget(recent.routeByServer, key, store)
+        const match = store.find((tab) => tab.server === key && tabHref(tab) === target)
+        if (match) setRecentKey(tabKey(match))
+        const plan = planServerSwitchNavigation(target)
+
+        // Exit the current workspace/session BEFORE changing the active server.
+        // Otherwise ServerKey remounts the new SDK while the URL still points at
+        // the previous server's session and triggers Session not found.
+        routeTrackPaused++
+        navigate(plan.exitHref, { replace: true })
+        queueMicrotask(() => {
+          try {
+            server.setActive(key)
+            if (plan.finalHref !== plan.exitHref) {
+              navigate(plan.finalHref, { replace: true })
+            }
+          } finally {
+            queueMicrotask(() => {
+              routeTrackPaused = Math.max(0, routeTrackPaused - 1)
+            })
+          }
+        })
+      },
       addSessionTab: (tab: Omit<SessionTab, "type">) => {
         const next = { type: "session" as const, ...tab }
         const existing = store.find((item) => tabKey(item) === tabKey(next))
@@ -282,6 +380,11 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         setStore((tabs) => tabs.filter((tab) => tab.server !== key))
         for (const key of removed) memory.remove(key)
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
+        if (recent.routeByServer?.[key] !== undefined) {
+          const next = { ...recent.routeByServer }
+          delete next[key]
+          setRecent("routeByServer", next)
+        }
         for (const draftID of drafts) removeDraftPersisted(draftID)
         if (server.key === key) navigate("/")
       },
@@ -340,6 +443,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       remember(tab: Tab) {
         const key = tabKey(tab)
         if (recentKey() !== key) setRecentKey(key)
+        setServerRoute(tab.server, tabHref(tab))
       },
       toggleHome(input: { home: boolean; current?: Tab }) {
         if (input.home) {
@@ -349,9 +453,11 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         }
         if (input.current) {
           setRecentKey(tabKey(input.current))
+          setServerRoute(input.current.server, "/")
           navigate("/")
           return
         }
+        setServerRoute(server.key, "/")
         navigate("/")
       },
       state<T>(tab: Tab, name: string, init: () => T) {

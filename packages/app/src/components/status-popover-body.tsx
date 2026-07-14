@@ -4,7 +4,6 @@ import { Icon } from "@opencode-ai/ui/icon"
 import { Switch } from "@opencode-ai/ui/switch"
 import { Tabs } from "@opencode-ai/ui/tabs"
 import { showToast } from "@/utils/toast"
-import { useNavigate } from "@solidjs/router"
 import { type Accessor, createEffect, createMemo, For, type JSXElement, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ServerHealthIndicator, ServerRow } from "@/components/server/server-row"
@@ -16,6 +15,7 @@ import { type ServerHealth } from "@/utils/server-health"
 import { useGlobal } from "@/context/global"
 import { useSettings } from "@/context/settings"
 import { useMcpToggle } from "@/context/mcp"
+import { useTabs } from "@/context/tabs"
 
 const pluginEmptyMessage = (value: string, file: string): JSXElement => {
   const parts = value.split(file)
@@ -118,10 +118,10 @@ type ServerStatusItem = {
 export function StatusPopoverServerBody() {
   const global = useGlobal()
   const server = useServer()
+  const tabs = useTabs()
   const platform = usePlatform()
   const dialog = useDialog()
   const language = useLanguage()
-  const navigate = useNavigate()
   let dialogRun = 0
   let dialogDead = false
   onCleanup(() => {
@@ -141,8 +141,7 @@ export function StatusPopoverServerBody() {
         blocked: global.servers.health[key]?.healthy === false,
         active: !!server.current && key === ServerConnection.key(server.current),
         onSelect: () => {
-          navigate("/", { replace: true })
-          queueMicrotask(() => server.setActive(key))
+          tabs.switchToServer(key)
         },
       }
     }),
@@ -252,10 +251,10 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
   const sync = useSync()
   const global = useGlobal()
   const server = useServer()
+  const tabs = useTabs()
   const platform = usePlatform()
   const dialog = useDialog()
   const language = useLanguage()
-  const navigate = useNavigate()
   const settings = useSettings()
 
   const fail = (err: unknown) => {
@@ -340,8 +339,7 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
                         aria-disabled={blocked()}
                         onClick={() => {
                           if (blocked()) return
-                          navigate("/", { replace: true })
-                          queueMicrotask(() => server.setActive(key))
+                          tabs.switchToServer(key)
                         }}
                       >
                         <ServerHealthIndicator health={global.servers.health[key]} />

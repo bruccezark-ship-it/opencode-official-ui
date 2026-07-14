@@ -371,8 +371,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       navigate("/", { replace: true })
       return
     }
-    navigate("/", { replace: true })
-    queueMicrotask(() => server.setActive(ServerConnection.key(conn)))
+    tabs.switchToServer(ServerConnection.key(conn))
   }
 
   const handleAddChange = (value: string) => {
