@@ -698,30 +698,6 @@ export const dict = {
   "sidebar.empty.title": "Немає відкритих проєктів",
   "sidebar.empty.description": "Відкрийте проєкт, щоб почати",
 
-  "debugBar.ariaLabel": "Діагностика продуктивності розробки",
-  "debugBar.na": "н/д",
-  "debugBar.nav.label": "NAV",
-  "debugBar.nav.tip":
-    "Останній завершений перехід маршруту, що торкається сторінки сесії, виміряний від запуску маршрутизатора до першого відображення після стабілізації.",
-  "debugBar.fps.label": "FPS",
-  "debugBar.fps.tip": "Поточна кількість кадрів за секунду за останні 5 секунд.",
-  "debugBar.frame.label": "FRAME",
-  "debugBar.frame.tip": "Найгірший час кадру за останні 5 секунд.",
-  "debugBar.jank.label": "JANK",
-  "debugBar.jank.tip": "Кадри понад 32 мс за останні 5 секунд.",
-  "debugBar.long.label": "LONG",
-  "debugBar.long.tip": "Заблокований час і кількість довгих завдань за останні 5 секунд. Макс. завдання: {{max}}.",
-  "debugBar.delay.label": "DELAY",
-  "debugBar.delay.tip": "Найгірша спостережувана затримка введення за останні 5 секунд.",
-  "debugBar.inp.label": "INP",
-  "debugBar.inp.tip":
-    "Приблизна тривалість взаємодії за останні 5 секунд. Це схоже на INP, а не на офіційний Web Vitals INP.",
-  "debugBar.cls.label": "CLS",
-  "debugBar.cls.tip": "Сукупний зсув макета за весь час роботи програми.",
-  "debugBar.mem.label": "MEM",
-  "debugBar.mem.tipUnavailable": "Використана купа JS проти ліміту купи. Тільки Chromium.",
-  "debugBar.mem.tip": "Використана купа JS проти ліміту купи. {{used}} з {{limit}}.",
-
   "app.name.desktop": "OpenCode Desktop",
 
   "settings.section.desktop": "Робочий стіл",

@@ -102,11 +102,3 @@ export function removeTheme(): void {
   }
   document.documentElement.removeAttribute("data-theme")
 }
-
-export function setColorScheme(scheme: "light" | "dark" | "auto"): void {
-  if (scheme === "auto") {
-    document.documentElement.style.removeProperty("color-scheme")
-  } else {
-    document.documentElement.style.setProperty("color-scheme", scheme)
-  }
-}

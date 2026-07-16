@@ -330,3 +330,20 @@ export async function deleteHomeProjectDirectory(input: {
 
   return rmdirDirectory(client, ptyContextDirectories, directory)
 }
+
+/**
+ * Best-effort server-side project removal. Current OpenCode servers have no
+ * DELETE /project/:id endpoint; when/if it lands this will succeed and stop
+ * returning the project from project.list.
+ */
+export async function deleteServerProject(client: OpencodeClient, projectID: string) {
+  if (!projectID || projectID === "global") return false
+  try {
+    const http = (client as OpencodeClient & { client: { delete: (opts: { url: string }) => Promise<{ response: Response }> } })
+      .client
+    const result = await http.delete({ url: `/project/${encodeURIComponent(projectID)}` })
+    return result.response.ok || result.response.status === 204
+  } catch {
+    return false
+  }
+}

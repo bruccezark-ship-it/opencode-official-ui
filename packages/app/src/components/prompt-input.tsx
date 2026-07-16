@@ -176,6 +176,8 @@ export interface PromptInputProps {
   onAbort?: () => void
   onSubmit?: () => void
   toolbar?: JSX.Element
+  /** Extra controls rendered next to the send button (bottom-right). */
+  trailing?: JSX.Element
 }
 
 const EXAMPLES = [
@@ -393,6 +395,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return text.trim().length === 0 && imageAttachments().length === 0 && commentCount() === 0
   })
   const stopping = createMemo(() => working() && blank())
+  /** Send/stop is interactive; empty idle prompt keeps the button muted. */
+  const sendReady = createMemo(() => working() || !blank())
   const tip = () => {
     if (stopping()) {
       return (
@@ -1747,22 +1751,41 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </div>
                   </Show>
                 </div>
-                <TooltipV2 placement="top" inactive={!working() && blank()} value={tip()}>
-                  <IconButton
-                    data-action="prompt-submit"
-                    type="submit"
-                    disabled={!working() && blank()}
-                    tabIndex={store.mode === "normal" ? undefined : -1}
-                    icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
-                    variant="primary"
-                    class="size-7 rounded-md p-[6px] text-v2-icon-icon-muted shadow-[var(--v2-elevation-button-contrast)] disabled:opacity-50"
-                    style={{
-                      "background-image":
-                        "linear-gradient(180deg,var(--v2-alpha-light-20) 0%,var(--v2-alpha-light-0) 100%),linear-gradient(90deg,var(--v2-background-bg-contrast) 0%,var(--v2-background-bg-contrast) 100%)",
-                    }}
-                    aria-label={stopping() ? language.t("prompt.action.stop") : language.t("prompt.action.send")}
-                  />
-                </TooltipV2>
+                <div class="flex shrink-0 items-center gap-1">
+                  {props.trailing}
+                  <TooltipV2 placement="top" inactive={!sendReady()} value={tip()}>
+                    <IconButtonV2
+                      data-action="prompt-submit"
+                      type="submit"
+                      disabled={!sendReady()}
+                      tabIndex={store.mode === "normal" ? undefined : -1}
+                      size="large"
+                      variant={sendReady() ? "contrast" : "ghost-muted"}
+                      class="size-7! transition-[opacity,background-color,color,box-shadow]"
+                      classList={{
+                        "opacity-40": !sendReady(),
+                      }}
+                      style={
+                        sendReady()
+                          ? {
+                              "background-image": "none",
+                              "background-color": "var(--v2-grey-50)",
+                              color: "var(--v2-grey-1100)",
+                              "box-shadow": "var(--v2-elevation-button-contrast)",
+                            }
+                          : undefined
+                      }
+                      aria-label={stopping() ? language.t("prompt.action.stop") : language.t("prompt.action.send")}
+                      icon={
+                        <Icon
+                          name={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
+                          size="small"
+                          class={sendReady() ? "text-[var(--v2-grey-1100)]" : "text-v2-icon-icon-muted"}
+                        />
+                      }
+                    />
+                  </TooltipV2>
+                </div>
               </div>
             </DockShellForm>
           </div>
@@ -1895,15 +1918,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 />
 
                 <div class="flex items-center gap-1 pointer-events-auto">
-                  <Tooltip placement="top" inactive={!working() && blank()} value={tip()}>
+                  {props.trailing}
+                  <Tooltip placement="top" inactive={!sendReady()} value={tip()}>
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={!working() && blank()}
+                      disabled={!sendReady()}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"
                       class="size-8"
+                      classList={{
+                        "opacity-50": !sendReady(),
+                      }}
                       aria-label={stopping() ? language.t("prompt.action.stop") : language.t("prompt.action.send")}
                     />
                   </Tooltip>

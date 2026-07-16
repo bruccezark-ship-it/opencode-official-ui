@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js"
 import { A } from "@solidjs/router"
-import { useTheme } from "@opencode-ai/ui/theme/context"
 import { Mark } from "@opencode-ai/ui/logo"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
 import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
@@ -63,7 +62,6 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
   const platform = usePlatform()
   const language = useLanguage()
   const settings = useSettings()
-  const theme = useTheme()
   const useV2Titlebar = createMemo(() => settings.general.newLayoutDesigns())
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => useV2Titlebar() && mobile() && settings.general.mobileTitlebarPosition() === "bottom")
@@ -92,13 +90,10 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
   createEffect(() => {
     if (platform.platform !== "desktop") return
 
-    const scheme = theme.colorScheme()
-    const value = scheme === "system" ? null : scheme
-
     const win = currentThemeWindow()
     if (!win?.setTheme) return
 
-    void win.setTheme(value).catch(() => undefined)
+    void win.setTheme("dark").catch(() => undefined)
   })
 
   const interactive = (target: EventTarget | null) => {
@@ -167,7 +162,6 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
         style={useV2Titlebar() ? undefined : { zoom: counterZoom() }}
       >
         <TitlebarHomeLogo />
-        <ChannelIndicator />
         <div class="flex-1" />
         <TooltipV2 placement="bottom" value={language.t("status.popover.trigger")}>
           <StatusPopoverV2 scope="server" />
@@ -258,17 +252,5 @@ function TitlebarHelpButton() {
         aria-label={language.t("sidebar.help")}
       />
     </TooltipV2>
-  )
-}
-
-function ChannelIndicator() {
-  return (
-    <>
-      {["beta", "dev"].includes(import.meta.env.VITE_OPENCODE_CHANNEL) && (
-        <div class="bg-icon-interactive-base text-[#FFF] font-medium px-2 rounded-sm uppercase font-mono">
-          {import.meta.env.VITE_OPENCODE_CHANNEL.toUpperCase()}
-        </div>
-      )}
-    </>
   )
 }

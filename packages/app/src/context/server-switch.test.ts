@@ -4,10 +4,12 @@ import type { ServerConnection } from "./server"
 import {
   hrefBelongsToServer,
   locationHref,
+  locationMatchesHref,
   planServerSwitchNavigation,
   rememberServerRoute,
   resolveServerSwitchTarget,
   routeServerKey,
+  waitForLocationHref,
 } from "./server-switch"
 import type { Tab } from "./tabs"
 import { sessionHref } from "@/utils/session-route"
@@ -99,6 +101,23 @@ describe("server switch route helpers", () => {
     expect(hrefBelongsToServer("/", remote, [])).toBe(true)
   })
 
+  test("resolveServerSwitchTarget rejects legacy workspace hrefs", () => {
+    const workspace = `/${base64Encode("/repo")}/session`
+    expect(hrefBelongsToServer(workspace, remote, [])).toBe(false)
+    expect(resolveServerSwitchTarget({ [remote]: workspace }, remote, [])).toBe("/")
+  })
+
+  test("server switch destination is always home", () => {
+    // Switching servers must open that server's home, never auto-restore a
+    // previous session even when routeByServer / tabs have one.
+    const href = sessionHref(remote, "ses_ok")
+    expect(planServerSwitchNavigation("/")).toEqual({ exitHref: "/", finalHref: "/" })
+    expect(hrefBelongsToServer(href, remote, [])).toBe(true)
+    // Saved routes remain valid for remember/restore helpers, but the switch
+    // path passes "/" into planServerSwitchNavigation (see tabs.switchToServer).
+    expect(resolveServerSwitchTarget({ [remote]: href }, remote, [])).toBe(href)
+  })
+
   test("rememberServerRoute updates only when href changes", () => {
     const first = rememberServerRoute(undefined, local, "/a")
     expect(first).toEqual({ [local]: "/a" })
@@ -118,5 +137,42 @@ describe("server switch route helpers", () => {
       exitHref: "/",
       finalHref: `/${base64Encode("/repo")}/session/ses_1`,
     })
+  })
+
+  test("locationMatchesHref recognizes home and exact matches", () => {
+    expect(locationMatchesHref("/", "", "/")).toBe(true)
+    expect(locationMatchesHref("", "", "/")).toBe(true)
+    expect(locationMatchesHref(`/${base64Encode("/repo")}/session`, "", "/")).toBe(false)
+    expect(locationMatchesHref("/", "?draftId=d1", "/?draftId=d1")).toBe(true)
+  })
+
+  test("waitForLocationHref resolves once the location matches", async () => {
+    let pathname = `/${base64Encode("/repo")}/session`
+    const pending: Array<() => void> = []
+    const done = waitForLocationHref({
+      href: "/",
+      getPathname: () => pathname,
+      getSearch: () => "",
+      schedule: (cb) => pending.push(cb),
+      maxAttempts: 5,
+    })
+    expect(pending).toHaveLength(1)
+    pathname = "/"
+    pending.shift()?.()
+    expect(await done).toBe(true)
+  })
+
+  test("waitForLocationHref gives up after maxAttempts", async () => {
+    const pending: Array<() => void> = []
+    const done = waitForLocationHref({
+      href: "/",
+      getPathname: () => `/${base64Encode("/repo")}/session`,
+      getSearch: () => "",
+      schedule: (cb) => pending.push(cb),
+      maxAttempts: 2,
+    })
+    pending.shift()?.()
+    pending.shift()?.()
+    expect(await done).toBe(false)
   })
 })

@@ -6,3 +6,6 @@ dist/
 .env.local
 .DS_Store
 Thumbs.db
+packages/deploy-server/browsers/
+packages/deploy-server/bundle/
+packages/app/public/deploy-cli/

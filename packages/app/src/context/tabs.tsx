@@ -14,9 +14,10 @@ import { createTabMemory } from "./tab-memory"
 import { nextTabAfterClose, pushClosedTab, removeClosedTabs, takeClosedTab, type ClosedTab } from "./closed-tabs"
 import {
   locationHref,
+  locationMatchesHref,
   planServerSwitchNavigation,
-  resolveServerSwitchTarget,
   routeServerKey,
+  waitForLocationHref,
 } from "./server-switch"
 
 export type SessionTab = {
@@ -229,19 +230,33 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
             active: server.key,
             tabs: store,
           }) ?? server.key
+        // Remember where we left this server, but always open the selected
+        // server's home — do not restore a previous session/workspace.
         setServerRoute(owner, href)
-        const target = resolveServerSwitchTarget(recent.routeByServer, key, store)
-        const match = store.find((tab) => tab.server === key && tabHref(tab) === target)
-        if (match) setRecentKey(tabKey(match))
-        const plan = planServerSwitchNavigation(target)
+        setServerRoute(key, "/")
+        setRecentKey(undefined)
+        const plan = planServerSwitchNavigation("/")
 
         // Exit the current workspace/session BEFORE changing the active server.
-        // Otherwise ServerKey remounts the new SDK while the URL still points at
-        // the previous server's session and triggers Session not found.
+        // navigate() is async (startTransition); waiting for the URL to settle
+        // prevents ServerKey from remounting under the previous workspace where
+        // DirectoryDataProvider can steal navigation back onto `/:dir/session`.
         routeTrackPaused++
         navigate(plan.exitHref, { replace: true })
-        queueMicrotask(() => {
+        void waitForLocationHref({
+          href: plan.exitHref,
+          getPathname: () => location.pathname,
+          getSearch: () => location.search,
+        }).then((matched) => {
           try {
+            if (
+              !matched &&
+              typeof window !== "undefined" &&
+              !locationMatchesHref(location.pathname, location.search, plan.exitHref)
+            ) {
+              window.history.replaceState(window.history.state, "", plan.exitHref)
+              navigate(plan.exitHref, { replace: true })
+            }
             server.setActive(key)
             if (plan.finalHref !== plan.exitHref) {
               navigate(plan.finalHref, { replace: true })
@@ -307,18 +322,16 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         navigate(href, { replace: true })
       },
       updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
-        void startTransition(() => {
-          setStore(
-            (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => Object.assign(tab, draft)),
-          )
-        })
+        setStore(
+          (tab) => tab.type === "draft" && tab.draftID === draftID,
+          produce((tab) => Object.assign(tab, draft)),
+        )
       },
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
-        // Keep the replacement and navigation atomic so /new-session never renders
+        // Keep the replacement and navigation atomic so / never renders
         // after its backing draft tab has been removed from the store.
         const active =
-          (location.pathname === "/new-session" || location.pathname === "/") &&
+          location.pathname === "/" &&
           (location.query.draftId === draftID ||
             new URLSearchParams(location.search).get("draftId") === draftID)
         const next = { type: "session" as const, ...session }

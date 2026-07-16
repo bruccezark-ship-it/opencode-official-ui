@@ -7,14 +7,16 @@
 ```
 openweb_ui/
 ├── packages/
-│   ├── app/          # Web UI 主应用（Vite + SolidJS）
-│   ├── ui/           # 基础 UI 组件库
-│   ├── session-ui/   # 会话/消息 UI 组件
-│   ├── sdk/js/       # OpenCode HTTP/SSE 客户端 SDK
-│   ├── core/         # 精简工具模块（encode、path 等）
-│   └── schema/       # 共享 Schema 定义
-├── patches/          # 依赖补丁
-└── package.json      # Monorepo 根配置
+│   ├── app/            # Web UI 主应用（Vite + SolidJS）
+│   ├── ui/             # 基础 UI 组件库
+│   ├── session-ui/     # 会话/消息 UI 组件
+│   ├── sdk/js/         # OpenCode HTTP/SSE 客户端 SDK
+│   ├── core/           # 精简工具模块（encode、path 等）
+│   ├── schema/         # 共享 Schema 定义
+│   ├── deploy-core/    # COS 发布核心（在 serve 侧由 CLI 调用）
+│   └── deploy-server/  # COS 发布 CLI（经 PTY 在 serve 上执行）
+├── patches/            # 依赖补丁
+└── package.json        # Monorepo 根配置
 ```
 
 ## 前置要求
@@ -54,12 +56,15 @@ bun run dev
 
 ## 环境变量
 
-复制 `.env.example` 为 `.env` 并按需修改：
+复制 `.env.example` 为 `packages/app/.env`（或仓库根 `.env`）并按需修改：
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `VITE_OPENCODE_SERVER_HOST` | `localhost` | opencode serve 主机 |
 | `VITE_OPENCODE_SERVER_PORT` | `4096` | opencode serve 端口 |
+| `VITE_DEPLOY_CLI_SCRIPT` | — | COS 发布 CLI 在 **serve 机**上的绝对路径（仅路径） |
+
+**腾讯云密钥等不得写入 Web UI `.env`。** 打开「COS发布」时若未配置，可在弹窗中填写，将自动写入 serve 端 `~/.opencode-deploy/config.json`。详见 [`packages/deploy-server/README.md`](packages/deploy-server/README.md)。
 
 开发模式下，UI 会连接 `http://<HOST>:<PORT>`。生产构建后，UI 默认连接同域（`location.origin`）。
 
@@ -70,6 +75,7 @@ bun run dev
 | `bun run dev` | 启动 Vite 开发服务器（端口 3000） |
 | `bun run build` | 构建生产版本到 `packages/app/dist/` |
 | `bun run serve` | 预览生产构建 |
+| `bun run build:deploy` | 编译 COS 发布 CLI（在 serve 侧执行） |
 
 ## 生产部署
 

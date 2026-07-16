@@ -60,8 +60,11 @@ import { useFileComponent } from "@opencode-ai/ui/context/file"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
+import { useLayout } from "@/context/layout"
 import { useSessionKey } from "@/pages/session/session-layout"
+import { ServerConnection, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
@@ -259,6 +262,9 @@ export function MessageTimeline(props: {
   let touchGesture: number | undefined
 
   const navigate = useNavigate()
+  const global = useGlobal()
+  const layout = useLayout()
+  const server = useServer()
   const serverSDK = useServerSDK()
   const sdk = useSDK()
   const sync = useSync()
@@ -792,7 +798,24 @@ export function MessageTimeline(props: {
       return
     }
     if (params.serverKey) {
-      tabs.newDraft({ server: requireServerKey(params.serverKey), directory: sdk().directory })
+      const key = requireServerKey(params.serverKey)
+      const conn = global.servers.list().find((item) => ServerConnection.key(item) === key)
+      if (!conn) {
+        navigate("/")
+        return
+      }
+      void import("@/pages/home-draft").then(({ createAndOpenProjectSession }) => {
+        void createAndOpenProjectSession({
+          layout,
+          global,
+          conn,
+          tabs,
+          directory: sdk().directory,
+          activeServerKey: key,
+          setActiveServer: server.setActive,
+          navigate,
+        })
+      })
       return
     }
     navigate(`/${params.dir}/session`)

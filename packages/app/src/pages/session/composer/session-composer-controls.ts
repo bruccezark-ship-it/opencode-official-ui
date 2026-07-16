@@ -1,6 +1,5 @@
-import { base64Encode } from "@opencode-ai/core/util/encode"
 import { createQuery } from "@tanstack/solid-query"
-import { useNavigate, useSearchParams } from "@solidjs/router"
+import { useNavigate } from "@solidjs/router"
 import { type Accessor, createMemo } from "solid-js"
 import type { PromptInputControls } from "@/components/prompt-input"
 import type { PromptProjectControls } from "@/components/prompt-project-selector"
@@ -17,7 +16,7 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { useProviders } from "@/hooks/use-providers"
 import { pathKey } from "@/utils/path-key"
-import { findMatchingHomeDraft, homeDraftHref } from "@/pages/home-draft"
+import { createAndOpenProjectSession } from "@/pages/home-draft"
 
 export function createPromptInputController(input: {
   sessionKey: Accessor<string>
@@ -67,12 +66,10 @@ export function createPromptProjectControls() {
   const tabs = useTabs()
   const global = useGlobal()
   const pickDirectory = useDirectoryPicker()
-  const [search] = useSearchParams<{ draftId?: string }>()
   const projectServer = () => serverSDK().server
-  const projectServerCtx = createMemo(() => global.ensureServerCtx(projectServer()))
   const projects = createMemo(() => {
     if (server.list.length <= 1) {
-      return search.draftId ? projectServerCtx().projects.list() : layout.projects.list()
+      return layout.projects.list()
     }
     return server.list.flatMap((conn) => {
       const item = { key: ServerConnection.key(conn), name: serverName(conn) }
@@ -84,36 +81,17 @@ export function createPromptProjectControls() {
   })
   const selectProject = (worktree: string, serverKey?: string) => {
     const conn = serverKey ? server.list.find((conn) => ServerConnection.key(conn) === serverKey) : projectServer()
-    if (search.draftId) {
-      if (!conn) return
-      const target = global.ensureServerCtx(conn)
-      target.projects.open(worktree)
-      target.projects.touch(worktree)
-      const key = ServerConnection.key(conn)
-      const existing = findMatchingHomeDraft(tabs.store, key, worktree)
-      if (existing) {
-        if (search.draftId !== existing.draftID) {
-          navigate(homeDraftHref(existing.draftID), { replace: true })
-        }
-        return
-      }
-      tabs.newDraft({ server: key, directory: worktree })
-      return
-    }
-
-    if (!serverKey) {
-      layout.projects.open(worktree)
-      server.projects.touch(worktree)
-      navigate(`/${base64Encode(worktree)}/session`)
-      return
-    }
-
     if (!conn) return
-    const target = global.ensureServerCtx(conn)
-    target.projects.open(worktree)
-    target.projects.touch(worktree)
-    server.setActive(ServerConnection.key(conn))
-    navigate(`/${base64Encode(worktree)}/session`)
+    void createAndOpenProjectSession({
+      layout,
+      global,
+      conn,
+      tabs,
+      directory: worktree,
+      activeServerKey: ServerConnection.key(conn),
+      setActiveServer: server.setActive,
+      navigate,
+    })
   }
 
   const addProject = (title: string, serverKey?: string) => {

@@ -22,7 +22,6 @@ import {
   ErrorBoundary,
   For,
   type JSX,
-  lazy,
   onCleanup,
   type ParentProps,
   Show,
@@ -63,11 +62,8 @@ import {
   findMatchingHomeDraft,
   homeDraftHref,
   registerHomeWorkspace,
-  resolveDraftServerConnection,
   resolveHomeDraftDirectory,
 } from "@/pages/home-draft"
-
-const NewSession = lazy(() => import("@/pages/new-session"))
 
 const SessionRoute = () => {
   const settings = useSettings()
@@ -133,63 +129,11 @@ function LegacyServerLayout(props: ParentProps<{ serverScoped?: JSX.Element }>) 
   )
 }
 
-function DraftRoute() {
-  const [search] = useSearchParams<{ draftId?: string }>()
-  const tabs = useTabs()
-  return (
-    <Show when={tabs.ready()}>
-      <Show
-        when={tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === search.draftId)}
-        keyed
-        fallback={<Navigate href="/" />}
-      >
-        {(draft) => <ResolvedDraftRoute draft={draft} />}
-      </Show>
-    </Show>
-  )
-}
-
 function HomeRouteLoading() {
   return (
     <div class="flex min-h-0 w-full flex-1 items-center justify-center">
       <Splash class="h-20 w-16 animate-pulse opacity-50" />
     </div>
-  )
-}
-
-function DraftScopedProviders(props: ParentProps<{ draft: DraftTab }>) {
-  const global = useGlobal()
-  const server = useServer()
-  const conn = createMemo(() =>
-    resolveDraftServerConnection(global.servers.list(), props.draft.server, server.current),
-  )
-  const directory = () => props.draft.directory
-  const serverKey = () => props.draft.server
-
-  return (
-    <Show when={conn()} keyed fallback={<HomeRouteLoading />}>
-      <ServerSDKProvider server={conn}>
-        <ServerSyncProvider server={conn}>
-          <DraftServerScopedProviders directory={directory}>
-            <SDKProvider directory={directory}>
-              <DirectoryDataProvider directory={directory} server={serverKey} draftID={props.draft.draftID}>
-                <DraftProviders>{props.children}</DraftProviders>
-              </DirectoryDataProvider>
-            </SDKProvider>
-          </DraftServerScopedProviders>
-        </ServerSyncProvider>
-      </ServerSDKProvider>
-    </Show>
-  )
-}
-
-function ResolvedDraftRoute(props: { draft: DraftTab }) {
-  return (
-    <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
-      <DraftScopedProviders draft={props.draft}>
-        <NewSession />
-      </DraftScopedProviders>
-    </Show>
   )
 }
 
@@ -408,9 +352,10 @@ function HomeRouteContent() {
         const mismatchKey = `server:${key}\0${draftID}`
         if (homeDraftAction === mismatchKey) return
         homeDraftAction = mismatchKey
-        if (layout.home.selection().server !== key) {
-          layout.home.setSelection({ server: key })
-        }
+        // Drop the previous server's draft/selection so the new server's home
+        // can mount. Keeping selection.directory from the old server caused
+        // switches to bounce into a project draft instead of home.
+        layout.home.setSelection({ server: key })
         const href = search.prompt ? `/?prompt=${encodeURIComponent(search.prompt)}` : "/"
         navigate(href, { replace: true })
         return
@@ -666,6 +611,11 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; start
               }}
               onServerSelected={(key) => {
                 setCheckMode("blocking")
+                // ConnectionGate has unmounted the router; update history before
+                // activating so remount does not resume the previous workspace URL.
+                if (typeof window !== "undefined" && window.location.pathname !== "/") {
+                  window.history.replaceState(window.history.state, "", "/")
+                }
                 server.setActive(key)
               }}
             />
@@ -840,7 +790,7 @@ function Routes(props: { serverScoped?: JSX.Element }) {
       <Show when={settings.general.newLayoutDesigns()}>
         <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
       </Show>
-      <Route path="/new-session" component={DraftRoute} />
+      <Route path="/new-session" component={() => <Navigate href="/" />} />
       <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />
     </>
   )

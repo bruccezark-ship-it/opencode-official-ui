@@ -10,6 +10,9 @@
     "build": "bun --cwd packages/app build",
     "serve": "bun --cwd packages/app serve",
     "preview": "bun --cwd packages/app serve",
+    "setup-browser": "bun run --cwd packages/deploy-server setup-browser",
+    "build:deploy": "bun run --cwd packages/deploy-server build:deploy",
+    "build:deploy-cli": "bun run --cwd packages/deploy-server build:cli",
     "opencode": "bun scripts/opencode-cli.ts",
     "opencode:health": "bun scripts/opencode-cli.ts health",
     "opencode:projects": "bun scripts/opencode-cli.ts projects"

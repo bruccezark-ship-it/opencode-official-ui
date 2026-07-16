@@ -16,8 +16,13 @@ import { useSync, type DirectorySync } from "@/context/sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
-import { createHomeProjectDirectory, isHomeRoute, resolveHomeTemplateProjectID } from "@/pages/home-project-create"
+import {
+  createHomeProjectDirectory,
+  isHomeRoute,
+  resolveHomeTemplateProjectID,
+} from "@/pages/home-project-create"
 import { registerHomeWorkspace } from "@/pages/home-draft"
+import { pathKey } from "@/utils/path-key"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts } from "./build-request-parts"
@@ -353,31 +358,41 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
 
       const ctx = global.ensureServerCtx(conn)
-      const created = await createHomeProjectDirectory({
-        client: serverSDK().client,
-        homedir,
-        promptText: text,
-        projects: ctx.projects.list(),
-        serverProjects: serverSync().data.project,
-        templateProjectID: resolveHomeTemplateProjectID(
-          ctx.projects.list(),
+      const openedProjects = ctx.projects.opened()
+      const serverProjects = serverSync().data.project
+      // Draft already scoped to a project (GitHub clone / opened project) — reuse it.
+      // Only create a fresh folder when the draft is still on the home directory.
+      const alreadyInProject = pathKey(projectDirectory) !== pathKey(homedir)
+
+      if (alreadyInProject) {
+        tabs.updateDraft(draftID, { directory: projectDirectory })
+        registerHomeWorkspace(layout, global, conn, projectDirectory)
+        serverSync().child(projectDirectory, { bootstrap: true })
+      } else {
+        const created = await createHomeProjectDirectory({
+          client: serverSDK().client,
           homedir,
-          serverSync().data.project,
-        ),
-      })
-
-      if (!created) {
-        showToast({
-          title: language.t("prompt.toast.projectCreateFailed.title"),
-          description: language.t("prompt.toast.projectCreateFailed.description"),
+          promptText: text,
+          projects: openedProjects,
+          serverProjects,
+          templateProjectID: resolveHomeTemplateProjectID(openedProjects, homedir, serverProjects),
         })
-        return
-      }
 
-      projectDirectory = created
-      registerHomeWorkspace(layout, global, conn, created)
-      tabs.updateDraft(draftID, { directory: created })
-      serverSync().child(created, { bootstrap: true })
+        if (!created) {
+          showToast({
+            title: language.t("prompt.toast.projectCreateFailed.title"),
+            description: language.t("prompt.toast.projectCreateFailed.description"),
+          })
+          return
+        }
+
+        projectDirectory = created
+        // Update the draft directory before registering selection so HomeRouteContent
+        // cannot race a mismatched home draft and steal session navigation.
+        tabs.updateDraft(draftID, { directory: created })
+        registerHomeWorkspace(layout, global, conn, created)
+        serverSync().child(created, { bootstrap: true })
+      }
     }
 
     const shouldAutoAccept = isNewSession && input.autoAccept()

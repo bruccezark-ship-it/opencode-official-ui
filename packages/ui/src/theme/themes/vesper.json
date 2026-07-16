@@ -1,51 +1,55 @@
 {
   "$schema": "https://opencode.ai/desktop-theme.json",
-  "name": "Vesper",
+  "name": "Bolt",
   "id": "vesper",
   "light": {
     "palette": {
-      "neutral": "#F0F0F0",
-      "ink": "#101010",
-      "primary": "#FFC799",
-      "accent": "#B30000",
-      "success": "#99FFE4",
-      "warning": "#FFC799",
-      "error": "#FF8080",
-      "info": "#FFC799",
-      "diffAdd": "#99FFE4",
-      "diffDelete": "#FF8080"
+      "neutral": "#FAFAFA",
+      "ink": "#0A0A0A",
+      "primary": "#1488FC",
+      "accent": "#0D6FE8",
+      "success": "#16A34A",
+      "warning": "#F79009",
+      "error": "#DC2626",
+      "info": "#2BA6FF",
+      "interactive": "#1488FC",
+      "diffAdd": "#22C55E",
+      "diffDelete": "#EF4444"
     },
     "overrides": {
-      "syntax-comment": "#7a7a7a",
-      "syntax-keyword": "#6e6e6e",
-      "syntax-string": "#117e69",
-      "syntax-primitive": "#8d541c",
-      "syntax-property": "#101010",
-      "syntax-type": "#8d541c",
-      "syntax-constant": "#8d541c"
+      "background-base": "#FFFFFF",
+      "syntax-comment": "#737373",
+      "syntax-keyword": "#0D6FE8",
+      "syntax-string": "#15803D",
+      "syntax-primitive": "#B54708",
+      "syntax-property": "#0A0A0A",
+      "syntax-type": "#1259BB",
+      "syntax-constant": "#1488FC"
     }
   },
   "dark": {
     "palette": {
-      "neutral": "#101010",
-      "ink": "#FFF",
-      "primary": "#FFC799",
-      "accent": "#FF8080",
-      "success": "#99FFE4",
-      "warning": "#FFC799",
-      "error": "#FF8080",
-      "info": "#FFC799",
-      "diffAdd": "#99FFE4",
-      "diffDelete": "#FF8080"
+      "neutral": "#111114",
+      "ink": "#FFFFFF",
+      "primary": "#1488FC",
+      "accent": "#2BA6FF",
+      "success": "#22C55E",
+      "warning": "#F79009",
+      "error": "#EF4444",
+      "info": "#2BA6FF",
+      "interactive": "#1488FC",
+      "diffAdd": "#5AF78E",
+      "diffDelete": "#FF5C57"
     },
     "overrides": {
-      "syntax-comment": "#8b8b8b",
-      "syntax-keyword": "#a0a0a0",
-      "syntax-string": "#99ffe4",
-      "syntax-primitive": "#ffc799",
-      "syntax-property": "#ffffff",
-      "syntax-type": "#ffc799",
-      "syntax-constant": "#ffc799"
+      "background-base": "#111114",
+      "syntax-comment": "#737373",
+      "syntax-keyword": "#2BA6FF",
+      "syntax-string": "#5AF78E",
+      "syntax-primitive": "#F79009",
+      "syntax-property": "#FFFFFF",
+      "syntax-type": "#9AEDFE",
+      "syntax-constant": "#FF6AC1"
     }
   }
 }

@@ -27,13 +27,15 @@ import { createAutoScroll } from "@opencode-ai/ui/hooks"
 import { showToast } from "@/utils/toast"
 import { base64Encode } from "@opencode-ai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { NewSessionView } from "@/components/session"
+import { Splash } from "@opencode-ai/ui/logo"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
+import { useGlobal } from "@/context/global"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
+import { createAndOpenProjectSession } from "@/pages/home-draft"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
@@ -72,6 +74,7 @@ import { Identifier } from "@/utils/id"
 import { Persist, persisted } from "@/utils/persist"
 import { extractPromptFromParts } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
+import { pathKey } from "@/utils/path-key"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useUsageExceededDialogs } from "./session/usage-exceeded-dialogs"
 import { createSessionOwnership } from "./session/session-ownership"
@@ -88,6 +91,43 @@ const sessionViewState = () => ({
 function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undefined) {
   if (!sessionID) return false
   return isSessionNotFoundError(error, sessionID) || isLocalSessionNotFoundError(error, sessionID)
+}
+
+/** Legacy `/:dir/session` without an id — create a session and enter it. */
+function AutoCreateProjectSession() {
+  const sdk = useSDK()
+  const global = useGlobal()
+  const layout = useLayout()
+  const server = useServer()
+  const tabs = useTabs()
+  const navigate = useNavigate()
+  let started = false
+
+  onMount(() => {
+    if (started) return
+    started = true
+    const conn = server.current
+    if (!conn) {
+      navigate("/", { replace: true })
+      return
+    }
+    void createAndOpenProjectSession({
+      layout,
+      global,
+      conn,
+      tabs,
+      directory: sdk().directory,
+      activeServerKey: ServerConnection.key(conn),
+      setActiveServer: server.setActive,
+      navigate,
+    }).catch(() => navigate("/", { replace: true }))
+  })
+
+  return (
+    <div class="flex size-full items-center justify-center">
+      <Splash class="h-16 w-12 animate-pulse opacity-50" />
+    </div>
+  )
 }
 
 async function runPromptRollbackMutation<T, R>(input: {
@@ -210,6 +250,9 @@ function ResolvedTargetSessionRoute() {
     () => params.id,
     () => sync().session.lineage,
   )
+  // Only the sync-cache directory. A handoff fallback can disagree with
+  // session.directory (path normalization) and remount TargetSessionPage via its
+  // keyed directory — that feels like a full page reload.
   const directory = createMemo(() => current()?.session.directory)
   const targetDirectory = () => directory()!
 
@@ -250,8 +293,11 @@ function ResolvedTargetSessionRoute() {
 function TargetSessionPage() {
   const sdk = useSDK()
   const serverSDK = useServerSDK()
+  // Key on path identity, not raw string — trailing-slash / separator drift
+  // must not remount the whole session workspace.
+  const workspaceKey = createMemo(() => `${serverSDK().scope}\0${pathKey(sdk().directory)}`)
   return (
-    <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
+    <Show when={workspaceKey()} keyed>
       <SessionPage />
     </Show>
   )
@@ -1343,7 +1389,7 @@ export default function Page() {
     <>
       {sessionSync() ?? ""}
       <div class="flex-1 min-h-0 overflow-hidden">
-        <Show when={params.id} fallback={<NewSessionView worktree={newSessionWorktree()} />}>
+        <Show when={params.id} fallback={<AutoCreateProjectSession />}>
           <Show when={messagesReady() ? params.id : undefined} keyed>
             {(_id) => (
               <MessageTimeline

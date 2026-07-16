@@ -12,7 +12,7 @@ export function locationHref(pathname: string, search: string) {
 }
 
 function isHomePath(pathname: string) {
-  return pathname === "/" || pathname === "" || pathname === "/new-session"
+  return pathname === "/" || pathname === ""
 }
 
 /**
@@ -92,8 +92,11 @@ export function hrefBelongsToServer(href: string, key: ServerConnection.Key, tab
 
   if (isHomePath(pathname)) return true
 
-  // Directory/workspace path for the restored active server.
-  return true
+  // Legacy workspace paths (`/:dir` or `/:dir/session`) are not server-scoped in the
+  // URL. Never restore them across switches — otherwise a route recorded while the
+  // previous server was still active can land the user back in that project's
+  // workspace under the newly selected server.
+  return false
 }
 
 function fallbackTabHref(tabs: readonly Tab[], key: ServerConnection.Key) {
@@ -129,6 +132,56 @@ export function planServerSwitchNavigation(target: string) {
     return { exitHref: target, finalHref: target }
   }
   return { exitHref: "/", finalHref: target }
+}
+
+/** True when pathname+search already matches the switch exit/home target. */
+export function locationMatchesHref(pathname: string, search: string, href: string) {
+  const current = locationHref(pathname, search)
+  if (current === href) return true
+  if (href === "/") return isHomePath(pathname) && !search
+  if (href.startsWith("/?")) return isHomePath(pathname) && (search === href.slice(1) || search === href)
+  return false
+}
+
+/**
+ * Solid Router's navigate() applies via startTransition, so the location signal
+ * lags the call. Wait until the URL matches before remounting server providers —
+ * otherwise ServerKey remounts under the previous workspace and DirectoryDataProvider
+ * can steal navigation back onto a legacy `/:dir/session` route.
+ */
+export function waitForLocationHref(input: {
+  href: string
+  getPathname: () => string
+  getSearch: () => string
+  schedule?: (cb: () => void) => void
+  maxAttempts?: number
+}): Promise<boolean> {
+  const schedule =
+    input.schedule ??
+    ((cb) => {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => queueMicrotask(cb))
+        return
+      }
+      queueMicrotask(cb)
+    })
+  const max = input.maxAttempts ?? 60
+
+  return new Promise((resolve) => {
+    let attempts = 0
+    const tick = () => {
+      if (locationMatchesHref(input.getPathname(), input.getSearch(), input.href)) {
+        resolve(true)
+        return
+      }
+      if (attempts++ >= max) {
+        resolve(false)
+        return
+      }
+      schedule(tick)
+    }
+    tick()
+  })
 }
 
 export function rememberServerRoute(

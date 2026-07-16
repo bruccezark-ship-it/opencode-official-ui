@@ -169,6 +169,55 @@ describe("createServerProjects", () => {
     })
   })
 
+  test("forget permanently hides a project until it is reopened", () => {
+    createRoot((dispose) => {
+      const [scope] = createSignal(ServerScope.local)
+      const [store, setStore] = createStore({
+        projects: {},
+        lastProject: {},
+        recentlyClosed: {},
+        deletedProjects: {},
+      })
+      const projects = createServerProjects({ scope, store, setStore })
+
+      projects.open("/a")
+      projects.open("/b")
+      projects.close("/a")
+      projects.forget("/b")
+
+      expect(projects.list()).toEqual([])
+      expect(projects.recentlyClosed()).toEqual(["/a"])
+      expect(projects.deleted()).toEqual(["/b"])
+      expect(projects.isDeleted("/b")).toBe(true)
+
+      projects.open("/b")
+      expect(projects.deleted()).toEqual([])
+      expect(projects.isDeleted("/b")).toBe(false)
+      expect(projects.list()).toEqual([{ worktree: "/b", expanded: true }])
+      dispose()
+    })
+  })
+
+  test("forget clears a matching recently closed entry", () => {
+    createRoot((dispose) => {
+      const [scope] = createSignal(ServerScope.local)
+      const [store, setStore] = createStore({
+        projects: {},
+        lastProject: {},
+        recentlyClosed: {},
+        deletedProjects: {},
+      })
+      const projects = createServerProjects({ scope, store, setStore })
+
+      projects.open("/repo")
+      projects.close("/repo")
+      projects.forget("/repo")
+      expect(projects.recentlyClosed()).toEqual([])
+      expect(projects.deleted()).toEqual(["/repo"])
+      dispose()
+    })
+  })
+
   test("retains recently closed history beyond the visible display limit", () => {
     createRoot((dispose) => {
       const [scope] = createSignal(ServerScope.local)

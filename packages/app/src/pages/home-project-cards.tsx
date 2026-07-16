@@ -14,18 +14,14 @@ import { useTabs } from "@/context/tabs"
 import { useLanguage } from "@/context/language"
 import { useGlobal } from "@/context/global"
 import {
-  closeHomeProject,
   displayName,
+  forgetHomeProject,
   getProjectAvatarSource,
   homeProjectDirectories,
 } from "@/pages/layout/helpers"
 import { openHomeProjectWorkspace } from "@/pages/home-draft"
 import { pathKey } from "@/utils/path-key"
-import {
-  deleteHomeProjectDirectory,
-  isDeletableHomeProjectPath,
-} from "@/pages/home-project-create"
-import { showToast } from "@/utils/toast"
+import { deleteServerProject } from "@/pages/home-project-create"
 
 function projectPreviewUrl(project: LocalProject) {
   const override = project.icon?.override
@@ -167,7 +163,6 @@ export function HomeComposerProjectCards() {
     dedupeProjectsByPath(serverCtx()?.projects.list() ?? layout.projects.list()),
   )
   const selection = createMemo(() => layout.home.selection())
-  const homedir = createMemo(() => serverCtx()?.sync.data.path.home ?? "")
 
   function setSelection(next: HomeProjectSelection) {
     layout.home.setSelection(next)
@@ -178,20 +173,18 @@ export function HomeComposerProjectCards() {
     const key = pathKey(directory)
     if (opening === key) return
     opening = key
-    try {
-      void openHomeProjectWorkspace({
-        layout,
-        global,
-        conn: current,
-        tabs,
-        directory,
-        activeServerKey: ServerConnection.key(current),
-        setActiveServer: server.setActive,
-        navigate,
-      })
-    } finally {
+    void openHomeProjectWorkspace({
+      layout,
+      global,
+      conn: current,
+      tabs,
+      directory,
+      activeServerKey: ServerConnection.key(current),
+      setActiveServer: server.setActive,
+      navigate,
+    }).finally(() => {
       if (opening === key) opening = undefined
-    }
+    })
   }
 
   function addProjects(current: ServerConnection.Any, directories: string[]) {
@@ -233,28 +226,22 @@ export function HomeComposerProjectCards() {
 
   async function removeProject(current: ServerConnection.Any, directory: string) {
     const ctx = global.ensureServerCtx(current)
-    const home = homedir()
+    const key = pathKey(directory)
+    const matched = ctx.sync.data.project.find(
+      (project) =>
+        pathKey(project.worktree) === key ||
+        project.sandboxes?.some((sandbox) => pathKey(sandbox) === key),
+    )
 
-    if (home && isDeletableHomeProjectPath(directory, home)) {
-      const deleted = await deleteHomeProjectDirectory({
-        client: ctx.sdk.client,
-        homedir: home,
-        directory,
-        projects: ctx.projects.list(),
-        serverProjects: ctx.sync.data.project,
-      })
-
-      if (!deleted) {
-        showToast({
-          title: language.t("home.project.deleteFailed.title"),
-          description: language.t("home.project.deleteFailed.description"),
-        })
-        return
-      }
+    // Catalogue delete only — do not remove the project on disk,
+    // and keep the server sync catalogue intact so home project creation
+    // still has usable pty context directories after the row is hidden.
+    if (matched?.id) {
+      await deleteServerProject(ctx.sdk.client, matched.id)
     }
 
-    const key = ServerConnection.key(current)
-    const next = closeHomeProject(selection(), key, ctx.projects, directory)
+    const serverKey = ServerConnection.key(current)
+    const next = forgetHomeProject(selection(), serverKey, ctx.projects, directory)
     if (next) setSelection(next)
   }
 

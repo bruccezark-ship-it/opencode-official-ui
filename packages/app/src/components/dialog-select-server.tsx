@@ -8,7 +8,6 @@ import { List } from "@opencode-ai/ui/list"
 import { TextField } from "@opencode-ai/ui/text-field"
 import { useMutation } from "@tanstack/solid-query"
 import { showToast } from "@/utils/toast"
-import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, createResource, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ServerHealthIndicator, ServerRow } from "@/components/server/server-row"
@@ -27,6 +26,7 @@ interface ServerFormProps {
   name: string
   username: string
   password: string
+  deployCliScript: string
   placeholder: string
   busy: boolean
   error: string
@@ -35,6 +35,7 @@ interface ServerFormProps {
   onNameChange: (value: string) => void
   onUsernameChange: (value: string) => void
   onPasswordChange: (value: string) => void
+  onDeployCliScriptChange: (value: string) => void
   onSubmit: () => void
   onBack: () => void
 }
@@ -169,6 +170,16 @@ function ServerForm(props: ServerFormProps) {
             onKeyDown={keyDown}
           />
         </div>
+        <TextField
+          type="text"
+          label={language.t("dialog.server.add.deployCli")}
+          placeholder={language.t("dialog.server.add.deployCliPlaceholder")}
+          value={props.deployCliScript}
+          disabled={props.busy}
+          onChange={props.onDeployCliScriptChange}
+          onKeyDown={keyDown}
+        />
+        <div class="text-12-regular text-text-weak">{language.t("dialog.server.add.deployCliHint")}</div>
       </div>
     </div>
   )
@@ -190,7 +201,6 @@ export function DialogSelectServer() {
 }
 
 export function useServerManagementController(options: { onSelect?: () => void; navigateOnAdd?: boolean } = {}) {
-  const navigate = useNavigate()
   const server = useServer()
   const tabs = useTabs()
   const global = useGlobal()
@@ -205,6 +215,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: DEFAULT_USERNAME,
       password: "",
+      deployCliScript: "",
       error: "",
       showForm: false,
       status: undefined as boolean | undefined,
@@ -215,6 +226,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: "",
       password: "",
+      deployCliScript: "",
       error: "",
       status: undefined as boolean | undefined,
     },
@@ -226,6 +238,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: DEFAULT_USERNAME,
       password: "",
+      deployCliScript: "",
       error: "",
       showForm: false,
       status: undefined,
@@ -238,6 +251,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: "",
       password: "",
+      deployCliScript: "",
       error: "",
       status: undefined,
     })
@@ -258,6 +272,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       if (store.addServer.name.trim()) conn.displayName = store.addServer.name.trim()
       if (store.addServer.password) conn.http.password = store.addServer.password
       if (store.addServer.password && store.addServer.username) conn.http.username = store.addServer.username
+      if (store.addServer.deployCliScript.trim()) conn.deployCliScript = store.addServer.deployCliScript.trim()
       const result = await checkServerHealth(conn.http)
       if (!result.healthy) {
         setStore("addServer", { error: language.t("dialog.server.add.error") })
@@ -266,7 +281,9 @@ export function useServerManagementController(options: { onSelect?: () => void; 
 
       resetAdd()
       if (options.navigateOnAdd === false) {
-        server.add(conn)
+        // Settings / home manage flows only persist the server; do not activate in
+        // place (that would keep a prior workspace URL under the new active server).
+        server.add(conn, { activate: false })
         options.onSelect?.()
         return
       }
@@ -286,12 +303,14 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       const name = store.editServer.name.trim() || undefined
       const username = store.editServer.username || undefined
       const password = store.editServer.password || undefined
+      const deployCliScript = store.editServer.deployCliScript.trim() || undefined
       const existingName = input.original.displayName
       if (
         normalized === input.original.http.url &&
         name === existingName &&
         username === input.original.http.username &&
-        password === input.original.http.password
+        password === input.original.http.password &&
+        deployCliScript === input.original.deployCliScript
       ) {
         resetEdit()
         return
@@ -300,6 +319,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       const conn: ServerConnection.Http = {
         type: "http",
         displayName: name,
+        deployCliScript,
         http: { url: normalized, username, password },
       }
       const result = await checkServerHealth(conn.http)
@@ -367,8 +387,12 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     if (!persist && global.servers.health[ServerConnection.key(conn)]?.healthy === false) return
     options.onSelect?.()
     if (persist && conn.type === "http") {
-      server.add(conn)
-      navigate("/", { replace: true })
+      // Add without activating first — switchToServer exits the current workspace
+      // before changing the active server (add()+setActive in place left the URL
+      // on the previous project's workspace).
+      const added = server.add(conn, { activate: false })
+      if (!added) return
+      tabs.switchToServer(ServerConnection.key(added))
       return
     }
     tabs.switchToServer(ServerConnection.key(conn))
@@ -403,6 +427,11 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     )
   }
 
+  const handleAddDeployCliScriptChange = (value: string) => {
+    if (addMutation.isPending) return
+    setStore("addServer", { deployCliScript: value, error: "" })
+  }
+
   const handleEditChange = (value: string) => {
     if (editMutation.isPending) return
     setStore("editServer", { value, error: "" })
@@ -432,6 +461,11 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     )
   }
 
+  const handleEditDeployCliScriptChange = (value: string) => {
+    if (editMutation.isPending) return
+    setStore("editServer", { deployCliScript: value, error: "" })
+  }
+
   const mode = createMemo<"list" | "add" | "edit">(() => {
     if (store.editServer.id) return "edit"
     if (store.addServer.showForm) return "add"
@@ -456,6 +490,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: "",
       username: DEFAULT_USERNAME,
       password: "",
+      deployCliScript: "",
       error: "",
       status: undefined,
     })
@@ -469,6 +504,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
       name: conn.displayName ?? "",
       username: conn.http.username ?? "",
       password: conn.http.password ?? "",
+      deployCliScript: conn.deployCliScript ?? "",
       error: "",
       status: global.servers.health[ServerConnection.key(conn)]?.healthy,
     })
@@ -535,6 +571,7 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     formName: () => (isAddMode() ? store.addServer.name : store.editServer.name),
     formUsername: () => (isAddMode() ? store.addServer.username : store.editServer.username),
     formPassword: () => (isAddMode() ? store.addServer.password : store.editServer.password),
+    formDeployCliScript: () => (isAddMode() ? store.addServer.deployCliScript : store.editServer.deployCliScript),
     formError: () => (isAddMode() ? store.addServer.error : store.editServer.error),
     formStatus: () => (isAddMode() ? store.addServer.status : store.editServer.status),
     select,
@@ -548,12 +585,13 @@ export function useServerManagementController(options: { onSelect?: () => void; 
     handleFormNameChange: () => (isAddMode() ? handleAddNameChange : handleEditNameChange),
     handleFormUsernameChange: () => (isAddMode() ? handleAddUsernameChange : handleEditUsernameChange),
     handleFormPasswordChange: () => (isAddMode() ? handleAddPasswordChange : handleEditPasswordChange),
+    handleFormDeployCliScriptChange: () =>
+      isAddMode() ? handleAddDeployCliScriptChange : handleEditDeployCliScriptChange,
   }
 }
 
 export function ServerConnectionList(props: { controller: ReturnType<typeof useServerManagementController> }) {
   const language = useLanguage()
-  const settings = useSettings()
 
   return (
     <div class="flex flex-1 min-h-0 flex-col gap-4">
@@ -568,7 +606,7 @@ export function ServerConnectionList(props: { controller: ReturnType<typeof useS
         items={props.controller.sortedItems}
         key={(x) => x.http.url}
         onSelect={(x) => {
-          if (x && !settings.general.newLayoutDesigns()) void props.controller.select(x)
+          if (x) void props.controller.select(x)
         }}
         divider={true}
       >
@@ -672,6 +710,7 @@ export function ServerConnectionForm(props: { controller: ReturnType<typeof useS
         name={props.controller.formName()}
         username={props.controller.formUsername()}
         password={props.controller.formPassword()}
+        deployCliScript={props.controller.formDeployCliScript()}
         placeholder={language.t("dialog.server.add.placeholder")}
         busy={props.controller.formBusy()}
         error={props.controller.formError()}
@@ -680,6 +719,7 @@ export function ServerConnectionForm(props: { controller: ReturnType<typeof useS
         onNameChange={props.controller.handleFormNameChange()}
         onUsernameChange={props.controller.handleFormUsernameChange()}
         onPasswordChange={props.controller.handleFormPasswordChange()}
+        onDeployCliScriptChange={props.controller.handleFormDeployCliScriptChange()}
         onSubmit={props.controller.submitForm}
         onBack={props.controller.resetForm}
       />

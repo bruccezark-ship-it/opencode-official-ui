@@ -1,4 +1,6 @@
 import { base64Encode } from "@opencode-ai/core/util/encode"
+import { Binary } from "@opencode-ai/core/util/binary"
+import type { Session } from "@opencode-ai/sdk/v2/client"
 import type { DraftTab, Tab } from "@/context/tabs"
 import type { useGlobal } from "@/context/global"
 import type { useLayout } from "@/context/layout"
@@ -43,7 +45,7 @@ export function resolveHomeDraftDirectory(
   return homedir || fallbackDirectory || ""
 }
 
-/** Align with upstream home.tsx: touch + setSelection only (no layout.projects.open). */
+/** Register a newly created home project without stealing home-route navigation. */
 export function registerHomeWorkspace(
   layout: ReturnType<typeof useLayout>,
   global: ReturnType<typeof useGlobal>,
@@ -53,9 +55,15 @@ export function registerHomeWorkspace(
   if (!directory) return
   const key = ServerConnection.key(conn)
   const ctx = global.ensureServerCtx(conn)
-  ctx.projects.touch(directory)
-  layout.home.setSelection({ server: key, directory })
+  // Keep the user-selected path — do not collapse subdirectories to a git root.
   layout.home.markExactProject(directory)
+  layout.projects.open(directory, { exact: true })
+  ctx.projects.open(directory)
+  ctx.projects.touch(directory)
+  // Do NOT set selection.directory while still on the home route. HomeRouteContent
+  // watches that field and will create/switch a project draft, stealing navigation
+  // away from the workspace/session after submit.
+  layout.home.setSelection({ server: key })
 }
 
 export async function waitForProjectBootstrap(
@@ -101,7 +109,7 @@ export function workspaceHref(directory: string) {
 
 /**
  * Decide where opening a home project should land.
- * Prefer an existing root session; otherwise the project workspace route.
+ * Prefer an existing root session; otherwise a session href once created.
  */
 export function resolveHomeProjectOpenTarget(input: {
   server: ServerConnection.Key
@@ -112,9 +120,135 @@ export function resolveHomeProjectOpenTarget(input: {
   return workspaceHref(input.directory)
 }
 
+function seedSession(
+  ctx: ReturnType<ReturnType<typeof useGlobal>["ensureServerCtx"]>,
+  directory: string,
+  info: Session,
+) {
+  ctx.sync.session.remember(info)
+  const [, setStore] = ctx.sync.child(directory)
+  setStore("session", (list: Session[]) => {
+    const result = Binary.search(list, info.id, (item) => item.id)
+    const next = [...list]
+    if (result.found) {
+      next[result.index] = info
+      return next
+    }
+    next.splice(result.index, 0, info)
+    return next
+  })
+}
+
+async function createSessionWithRetry(
+  ctx: ReturnType<ReturnType<typeof useGlobal>["ensureServerCtx"]>,
+  directory: string,
+  attempts = 5,
+) {
+  let lastError: unknown
+  for (let i = 0; i < attempts; i++) {
+    const created = await ctx.sdk
+      .ensureDirSdkContext(directory)
+      .client.session.create()
+      .then((result) => result.data ?? undefined)
+      .catch((error) => {
+        lastError = error
+        return undefined
+      })
+    if (created) return created
+    await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)))
+  }
+  throw lastError instanceof Error ? lastError : new Error("Failed to create session")
+}
+
+function enterSessionTab(input: {
+  layout: ReturnType<typeof useLayout>
+  tabs: ReturnType<typeof useTabs>
+  server: ServerConnection.Key
+  directory: string
+  sessionId: string
+  navigate?: (href: string) => void
+}) {
+  input.layout.handoff.setTabs(base64Encode(input.directory), input.sessionId)
+  const tab = input.tabs.addSessionTab({ server: input.server, sessionId: input.sessionId })
+  // Navigate exactly once. Calling both navigate() and tabs.select() remounts the
+  // session route mid-transition and flashes a blank workspace.
+  if (input.navigate) {
+    input.tabs.remember(tab)
+    input.navigate(sessionHref(input.server, input.sessionId))
+    return
+  }
+  input.tabs.select(tab)
+}
+
+function registerOpenedProject(
+  layout: ReturnType<typeof useLayout>,
+  global: ReturnType<typeof useGlobal>,
+  conn: ServerConn.Any,
+  directory: string,
+) {
+  const key = ServerConnection.key(conn)
+  const ctx = global.ensureServerCtx(conn)
+  layout.home.markExactProject(directory)
+  layout.projects.open(directory, { exact: true })
+  ctx.projects.open(directory)
+  ctx.projects.touch(directory)
+  // Clear directory selection so a return to home does not steal into a project draft.
+  layout.home.setSelection({ server: key })
+}
+
+/**
+ * Create a session in `directory` (if needed) and open it in the session workspace.
+ * Always lands on `/server/.../session/...` — never the removed `/new-session` page.
+ */
+export async function createAndOpenProjectSession(input: {
+  layout: ReturnType<typeof useLayout>
+  global: ReturnType<typeof useGlobal>
+  conn: ServerConn.Any
+  tabs: ReturnType<typeof useTabs>
+  directory: string
+  activeServerKey?: ServerConnection.Key
+  setActiveServer?: (key: ServerConnection.Key) => void
+  navigate?: (href: string) => void
+}): Promise<string | undefined> {
+  const key = ServerConnection.key(input.conn)
+  if (input.setActiveServer && input.activeServerKey !== key) {
+    input.setActiveServer(key)
+  }
+
+  const ctx = input.global.ensureServerCtx(input.conn)
+  const directory = input.directory
+
+  // Bootstrap/create and warm caches before navigate; catalogue registration is deferred.
+  await waitForProjectBootstrap(ctx, directory, 10_000).catch(() => false)
+  await ctx.sync.project.loadSessions(directory).catch(() => undefined)
+
+  const existing = latestRootSession([ctx.sync.child(directory, { bootstrap: false })[0]], Date.now())
+  const session = existing ?? (await createSessionWithRetry(ctx, directory))
+  // Always seed under the server-reported directory so the first session mount
+  // key matches lineage (clone path can differ after normalization).
+  const sessionDirectory = session.directory || directory
+  seedSession(ctx, sessionDirectory, session)
+  await ctx.sync.session.sync(session.id).catch(() => undefined)
+
+  enterSessionTab({
+    layout: input.layout,
+    tabs: input.tabs,
+    server: key,
+    directory: sessionDirectory,
+    sessionId: session.id,
+    navigate: input.navigate,
+  })
+  // Defer catalogue updates until after the router transition commits. Doing
+  // this synchronously reshuffles the still-visible home UI mid-transition.
+  queueMicrotask(() => {
+    registerOpenedProject(input.layout, input.global, input.conn, sessionDirectory)
+  })
+  return session.id
+}
+
 /**
  * Open a home project and enter its workspace.
- * Reuses an existing root session when available; otherwise opens the project workspace.
+ * Reuses an existing root session when available; otherwise creates one and opens it.
  */
 export async function openHomeProjectWorkspace(input: {
   layout: ReturnType<typeof useLayout>
@@ -126,47 +260,5 @@ export async function openHomeProjectWorkspace(input: {
   setActiveServer?: (key: ServerConnection.Key) => void
   navigate?: (href: string) => void
 }) {
-  const key = ServerConnection.key(input.conn)
-  if (input.setActiveServer && input.activeServerKey !== key) {
-    input.setActiveServer(key)
-  }
-
-  const ctx = input.global.ensureServerCtx(input.conn)
-  const directory = input.directory
-
-  // Keep the user-selected path — do not collapse subdirectories to a git root.
-  input.layout.home.markExactProject(directory)
-  input.layout.projects.open(directory, { exact: true })
-  ctx.projects.open(directory)
-  ctx.projects.touch(directory)
-  // Do NOT set selection.directory while still on the home route. HomeRouteContent
-  // watches that field and will create/switch a project draft, stealing navigation
-  // away from the workspace (especially visible after a server switch when sessions
-  // load quickly with an empty list).
-  input.layout.home.setSelection({ server: key })
-
-  const directories = projectDirectories(ctx, directory)
-  for (const dir of directories) {
-    ctx.sync.child(dir, { bootstrap: true })
-  }
-  await Promise.all(directories.map((dir) => ctx.sync.project.loadSessions(dir).catch(() => undefined)))
-
-  const latest = latestRootSession(
-    directories.map((dir) => ctx.sync.child(dir, { bootstrap: false })[0]),
-    Date.now(),
-  )
-  if (latest) {
-    const tab = input.tabs.addSessionTab({ server: key, sessionId: latest.id })
-    // Navigate immediately — startTransition can lose to the home draft redirect.
-    input.tabs.select(tab)
-    return
-  }
-
-  const href = resolveHomeProjectOpenTarget({ server: key, directory })
-  if (input.navigate) {
-    input.navigate(href)
-    return
-  }
-
-  input.tabs.newDraft({ server: key, directory })
+  await createAndOpenProjectSession(input)
 }

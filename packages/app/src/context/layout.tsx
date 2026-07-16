@@ -139,10 +139,9 @@ const currentRoute = (pathname: string, search: string): LayoutRoute => {
     return draftID ? { type: "home", draftID } : { type: "home" }
   }
 
+  // Legacy /new-session bookmarks redirect to home in the router.
   if (parts[0] === "new-session") {
-    const draftID = new URLSearchParams(search).get("draftId")
-    if (!draftID) return { type: "home" }
-    return { type: "draft", draftID }
+    return { type: "home" }
   }
 
   if (parts[0] === "server" && parts[2] === "session" && parts[3]) {
@@ -662,9 +661,10 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         list,
         recentlyClosed: createMemo(() => {
           const known = new Set(serverSync().data.project.map((project) => pathKey(project.worktree)))
+          const deleted = new Set(server.projects.deleted().map((worktree) => pathKey(worktree)))
           return server.projects
             .recentlyClosed()
-            .filter((worktree) => known.has(pathKey(worktree)))
+            .filter((worktree) => known.has(pathKey(worktree)) && !deleted.has(pathKey(worktree)))
             .slice(0, RECENTLY_CLOSED_DISPLAY_LIMIT)
             .map((worktree) => enrich({ worktree, expanded: false }))
         }),
@@ -683,6 +683,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         close(directory: string) {
           server.projects.close(directory)
+        },
+        forget(directory: string) {
+          server.projects.forget(directory)
         },
         expand(directory: string) {
           server.projects.expand(directory)

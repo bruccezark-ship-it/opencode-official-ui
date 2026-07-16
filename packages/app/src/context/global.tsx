@@ -131,12 +131,41 @@ function createServerCtx(
     return base
   }
 
-  const projectsList = createMemo(() => projects.list().map(enrich))
+  /**
+   * Home / sidebar list = server project.list() minus records the user deleted
+   * from the catalogue (forget), plus any locally opened paths not yet in that list.
+   * Closing a project only affects "recently closed"; it does not hide catalogue rows.
+   */
+  const projectsList = createMemo(() => {
+    const opened = projects.list()
+    const deleted = new Set(projects.deleted().map((worktree) => pathKey(worktree)))
+    const seen = new Set<string>()
+    const entries: { worktree: string; expanded: boolean }[] = []
+
+    for (const project of sync.data.project) {
+      if (!project?.worktree) continue
+      const key = pathKey(project.worktree)
+      if (seen.has(key) || deleted.has(key)) continue
+      seen.add(key)
+      const local = opened.find((item) => pathKey(item.worktree) === key)
+      entries.push(local ?? { worktree: project.worktree, expanded: true })
+    }
+
+    for (const item of opened) {
+      const key = pathKey(item.worktree)
+      if (seen.has(key) || deleted.has(key)) continue
+      seen.add(key)
+      entries.push(item)
+    }
+
+    return entries.map(enrich)
+  })
   const recentlyClosedList = createMemo(() => {
     const known = new Set(sync.data.project.map((project) => pathKey(project.worktree)))
+    const deleted = new Set(projects.deleted().map((worktree) => pathKey(worktree)))
     return projects
       .recentlyClosed()
-      .filter((worktree) => known.has(pathKey(worktree)))
+      .filter((worktree) => known.has(pathKey(worktree)) && !deleted.has(pathKey(worktree)))
       .slice(0, RECENTLY_CLOSED_DISPLAY_LIMIT)
       .map((worktree) => enrich({ worktree, expanded: false }))
   })
@@ -151,6 +180,7 @@ function createServerCtx(
     isLocal,
     projects: {
       ...projects,
+      opened: projects.list,
       list: projectsList,
       recentlyClosed: recentlyClosedList,
     },

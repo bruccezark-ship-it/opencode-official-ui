@@ -3,10 +3,13 @@ import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { previewSelectedLines } from "@opencode-ai/session-ui/pierre/selection-bridge"
 import { useFile, selectionFromLines, type FileSelection, type SelectedLineRange } from "@/context/file"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
+import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
 import { usePrompt } from "@/context/prompt"
+import { ServerConnection, useServer } from "@/context/server"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
@@ -36,11 +39,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
   const dialog = useDialog()
   const file = useFile()
+  const global = useGlobal()
   const language = useLanguage()
+  const layout = useLayout()
   const local = useLocal()
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const server = useServer()
   const sync = useSync()
   const sessionTabs = useTabs()
   const navigate = useNavigate()
@@ -393,7 +399,21 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       slash: "new",
       onSelect: () => {
         if (params.serverKey) {
-          sessionTabs.newDraft({ server: requireServerKey(params.serverKey), directory: sdk().directory })
+          const key = requireServerKey(params.serverKey)
+          const conn = global.servers.list().find((item) => ServerConnection.key(item) === key)
+          if (!conn) return
+          void import("@/pages/home-draft").then(({ createAndOpenProjectSession }) => {
+            void createAndOpenProjectSession({
+              layout,
+              global,
+              conn,
+              tabs: sessionTabs,
+              directory: sdk().directory,
+              activeServerKey: key,
+              setActiveServer: server.setActive,
+              navigate,
+            })
+          })
           return
         }
         navigate(`/${params.dir}/session`)

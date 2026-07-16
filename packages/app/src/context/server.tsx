@@ -11,6 +11,8 @@ type ServerProjectState = {
   projects: Record<string, StoredProject[]>
   lastProject: Record<string, string>
   recentlyClosed: Record<string, string[]>
+  /** Worktrees permanently removed from the home catalogue until reopened. */
+  deletedProjects: Record<string, string[]>
 }
 const HEALTH_POLL_INTERVAL_MS = 10_000
 // The store retains more history than is displayed. Consumers filter recently closed entries
@@ -125,6 +127,7 @@ export function createServerProjects<T extends ServerProjectState>(input: {
   const setStore = input.setStore as unknown as SetStoreFunction<ServerProjectState>
   const current = () => input.store.projects[input.scope()] ?? []
   const currentClosed = () => input.store.recentlyClosed?.[input.scope()] ?? []
+  const currentDeleted = () => input.store.deletedProjects?.[input.scope()] ?? []
   const projectIndex = (directory: string) => {
     const key = pathKey(directory)
     return current().findIndex((project) => pathKey(project.worktree) === key)
@@ -137,9 +140,23 @@ export function createServerProjects<T extends ServerProjectState>(input: {
       current().filter((project) => pathKey(project.worktree) !== key),
     )
   }
+  const clearDeleted = (scope: ServerScope, key: string) => {
+    const deleted = currentDeleted()
+    if (!deleted.some((worktree) => pathKey(worktree) === key)) return
+    setStore(
+      "deletedProjects",
+      scope,
+      deleted.filter((worktree) => pathKey(worktree) !== key),
+    )
+  }
   return {
     list: current,
     recentlyClosed: currentClosed,
+    deleted: currentDeleted,
+    isDeleted(directory: string) {
+      const key = pathKey(directory)
+      return currentDeleted().some((worktree) => pathKey(worktree) === key)
+    },
     remove,
     open(directory: string) {
       const scope = input.scope()
@@ -152,6 +169,7 @@ export function createServerProjects<T extends ServerProjectState>(input: {
           closed.filter((worktree) => pathKey(worktree) !== key),
         )
       }
+      clearDeleted(scope, key)
       if (projectIndex(directory) !== -1) return
       setStore("projects", scope, [{ worktree: directory, expanded: true }, ...current()])
     },
@@ -165,6 +183,22 @@ export function createServerProjects<T extends ServerProjectState>(input: {
         RECENTLY_CLOSED_HISTORY_LIMIT,
       )
       setStore("recentlyClosed", input.scope(), closed)
+    },
+    // User-initiated delete: drops the project from local + server catalogue merges until reopened.
+    forget(directory: string) {
+      remove(directory)
+      const scope = input.scope()
+      const key = pathKey(directory)
+      const closed = currentClosed()
+      if (closed.some((worktree) => pathKey(worktree) === key)) {
+        setStore(
+          "recentlyClosed",
+          scope,
+          closed.filter((worktree) => pathKey(worktree) !== key),
+        )
+      }
+      if (currentDeleted().some((worktree) => pathKey(worktree) === key)) return
+      setStore("deletedProjects", scope, [directory, ...currentDeleted()])
     },
     expand(directory: string) {
       const index = projectIndex(directory)
@@ -238,6 +272,8 @@ export namespace ServerConnection {
     type: "http"
     http: HttpBase
     authToken?: boolean
+    /** Absolute path to deploy CLI on THIS serve host (remote/local). */
+    deployCliScript?: string
   } & Base
 
   export type Sidecar = {
@@ -331,6 +367,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
         projects: {} as Record<string, StoredProject[]>,
         lastProject: {} as Record<string, string>,
         recentlyClosed: {} as Record<string, string[]>,
+        deletedProjects: {} as Record<string, string[]>,
       }),
     )
 
@@ -359,10 +396,11 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       if (state.active !== input) setState("active", input)
     }
 
-    function add(input: ServerConnection.Http) {
+    function add(input: ServerConnection.Http, options?: { activate?: boolean }) {
       const url_ = normalizeServerUrl(input.http.url)
       if (!url_) return
       const conn: ServerConnection.Http = { ...input, authToken: undefined, http: { ...input.http, url: url_ } }
+      const activate = options?.activate !== false
       return batch(() => {
         const existing = store.list.findIndex((x) => url(x) === url_)
         if (existing !== -1) {
@@ -370,7 +408,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
         } else {
           setStore("list", store.list.length, conn)
         }
-        setState("active", ServerConnection.key(conn))
+        if (activate) setState("active", ServerConnection.key(conn))
         return conn
       })
     }

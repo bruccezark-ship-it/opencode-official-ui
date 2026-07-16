@@ -457,10 +457,18 @@ export function NewHome() {
   }
 
   function openProjectNewSession(conn: ServerConnection.Any, directory: string) {
-    const ctx = global.ensureServerCtx(conn)
-    ctx.projects.open(directory)
-    ctx.projects.touch(directory)
-    tabs.newDraft({ server: ServerConnection.key(conn), directory })
+    void import("@/pages/home-draft").then(({ createAndOpenProjectSession }) => {
+      void createAndOpenProjectSession({
+        layout,
+        global,
+        conn,
+        tabs,
+        directory,
+        activeServerKey: ServerConnection.key(conn),
+        setActiveServer: server.setActive,
+        navigate,
+      })
+    })
   }
 
   function editProject(conn: ServerConnection.Any, project: LocalProject) {

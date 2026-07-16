@@ -77,6 +77,17 @@ export function closeHomeProject(
   return selected
 }
 
+export function forgetHomeProject(
+  selected: HomeProjectSelection | undefined,
+  server: ServerConnection.Key,
+  projects: { forget: (directory: string) => void },
+  directory: string,
+) {
+  projects.forget(directory)
+  if (selected?.server === server && selected.directory === directory) return { server }
+  return selected
+}
+
 export function homeProjectNavigation(active: ServerConnection.Key, server: ServerConnection.Key, href: string) {
   if (active === server) return { href }
   return { server, href }

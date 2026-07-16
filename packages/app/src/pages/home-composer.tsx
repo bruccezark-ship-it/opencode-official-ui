@@ -1,6 +1,7 @@
 import { Show, createEffect, createResource, untrack } from "solid-js"
 import { useSearchParams } from "@solidjs/router"
 import { PromptInput } from "@/components/prompt-input"
+import { GitHubProjectsMenu } from "@/components/github-projects-menu"
 import { HomeComposerView } from "@/components/home-composer-view"
 import { useComments } from "@/context/comments"
 import { usePrompt } from "@/context/prompt"
@@ -57,23 +58,28 @@ export function HomeComposer() {
         subtitle={language.t("home.hero.subtitle")}
         footer={<HomeComposerProjectCards />}
       >
-        <Show
-          when={prompt.ready() || promptReady()}
-          fallback={
-            <div class="pointer-events-none min-h-32 w-full rounded-md border border-border-weak-base bg-background-base/50 px-4 py-3 text-text-weak md:min-h-40">
-              {language.t("prompt.loading")}
-            </div>
-          }
-        >
-          <PromptInput
-            controls={inputController()}
-            variant="new-session"
-            ref={(el) => {
-              inputRef = el
-            }}
-            onSubmit={() => comments.clear()}
-          />
-        </Show>
+        <div class="flex w-full flex-col">
+          <Show
+            when={prompt.ready() || promptReady()}
+            fallback={
+              <div class="pointer-events-none min-h-32 w-full rounded-md border border-border-weak-base bg-background-base/50 px-4 py-3 text-text-weak md:min-h-40">
+                {language.t("prompt.loading")}
+              </div>
+            }
+          >
+            <PromptInput
+              controls={inputController()}
+              variant="new-session"
+              ref={(el) => {
+                inputRef = el
+              }}
+              onSubmit={() => comments.clear()}
+            />
+          </Show>
+          <div class="mt-2 flex w-full justify-end">
+            <GitHubProjectsMenu />
+          </div>
+        </div>
       </HomeComposerView>
     </div>
   )

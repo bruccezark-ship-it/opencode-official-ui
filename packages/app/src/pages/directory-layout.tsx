@@ -35,9 +35,15 @@ export function DirectoryDataProvider(
   }
 
   createEffect(() => {
-    // A draft lives at /new-session?draftId=… and has no directory segment to normalize.
+    // Home drafts live at /?draftId=… and have no directory segment to normalize.
+    // Server-scoped session routes already encode identity in the URL.
     if (props.draftID || props.server?.()) return
-    const next = sync().data.path.directory
+    const child = sync()
+    // Wait until the directory store finishes loading. During a server-switch remount
+    // the child path can briefly reflect the new server's global cwd; rewriting then
+    // cancels the pending navigate("/") and leaves the UI on a legacy workspace.
+    if (child.status === "loading") return
+    const next = child.data.path.directory
     if (!next || pathKey(next) === pathKey(directory())) return
     const path = location.pathname.slice(slug().length + 1)
     navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, { replace: true })
@@ -59,11 +65,13 @@ export function DirectoryDataProvider(
   })
 
   return (
-    <Show when={directory()} keyed>
-      {(directory) => (
+    // Key on normalized path identity so trailing-slash / separator drift does
+    // not remount LocalProvider (reads like a full workspace reload).
+    <Show when={directory() ? pathKey(directory()) : undefined} keyed>
+      {() => (
         <DataProvider
           data={sync().data}
-          directory={directory}
+          directory={directory()}
           onNavigateToSession={(sessionID: string) => navigate(href(sessionID))}
           onSessionHref={href}
         >

@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show, untrack, on } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, on } from "solid-js"
+import { createStore } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
@@ -7,17 +7,19 @@ import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { Icon } from "@opencode-ai/ui/v2/icon"
 import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
+import { DropdownMenu } from "@opencode-ai/ui/dropdown-menu"
+import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
+import { useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 
 import { showToast } from "@/utils/toast"
-import { formatServerError } from "@/utils/server-errors"
 import { getConfiguredServerHost, resolveWorkspacePreviewUrl } from "@/utils/dev-preview-url"
 
 import { ensurePreviewDevServer, stopPreviewDevServer, type PreviewStartError } from "@/pages/session/preview-runner"
@@ -48,13 +50,6 @@ import {
 } from "@/pages/session/preview-project"
 
 import {
-  initGitRepository,
-  listGitVersions,
-  resetGitVersion,
-  type GitVersionEntry,
-} from "@/pages/session/preview-git-versions"
-import { PreviewVersionManager } from "@/pages/session/preview-version-manager"
-import {
   PREVIEW_SELECT_CHOOSE_LAYER,
   PREVIEW_SELECT_DISABLE,
   PREVIEW_SELECT_ELEMENT,
@@ -71,6 +66,7 @@ import {
 import { canSupportPreviewSelect, ensurePreviewSelectDeployed } from "@/pages/session/preview-select-deploy"
 import { requestAgentStartPreviewServer } from "@/pages/session/preview-agent-start"
 import { normalizeDeployDirectory } from "@/pages/session/preview-write-host-files"
+import { resolveDeployCliScriptFromConnection, resolveDeployPtyAuth } from "@/pages/session/cos-deploy"
 import { PreviewSelectLayerPicker } from "@/pages/session/preview-select-layer-picker"
 import {
   applyRefinedLocToElement,
@@ -153,10 +149,12 @@ export function WorkspacePreviewContent(props: {
   const layout = useLayout()
   const local = useLocal()
   const platform = usePlatform()
+  const dialog = useDialog()
   const { workspaceKey, tabs } = useSessionLayout()
   const params = useParams<{ id?: string }>()
   const sync = useSync()
   const serverSync = useServerSync()
+  const server = useServer()
   const file = useFile()
 
   const sdk = useSDK()
@@ -170,6 +168,10 @@ export function WorkspacePreviewContent(props: {
   const [layerCandidates, setLayerCandidates] = createSignal<PreviewElementInfo[] | undefined>()
   const [deployingSelect, setDeployingSelect] = createSignal(false)
   const [preparingSelect, setPreparingSelect] = createSignal(false)
+  const [publishedDomains, setPublishedDomains] = createSignal<
+    Array<{ domain: string; url: string; cosPath: string; publishedAt: string }>
+  >([])
+  const [domainsLoading, setDomainsLoading] = createSignal(false)
   let previewFrame: HTMLIFrameElement | undefined
 
 
@@ -210,10 +212,6 @@ export function WorkspacePreviewContent(props: {
 
   const [stopping, setStopping] = createSignal(false)
 
-  const [versionPanelOpen, setVersionPanelOpen] = createSignal(false)
-  const [initializingGit, setInitializingGit] = createSignal(false)
-  const [resettingVersion, setResettingVersion] = createSignal(false)
-
   const readFile = async (path: string) => {
     try {
       const result = await sdk().client.file.read({ path })
@@ -236,15 +234,6 @@ export function WorkspacePreviewContent(props: {
 
 
   const worktree = createMemo(() => sync().data.path?.worktree ?? sdk().directory)
-
-  const currentProject = createMemo(() => {
-    const root = worktree()
-    return serverSync().data.project.find(
-      (item) => item.worktree === root || item.sandboxes?.some((sandbox) => sandbox === root),
-    )
-  })
-
-  const isGitProject = createMemo(() => currentProject()?.vcs === "git")
 
   const worktreeRootDir = createMemo(() => relativePathFromTo(sdk().directory, worktree()))
 
@@ -274,88 +263,6 @@ export function WorkspacePreviewContent(props: {
 
     return result.data ?? []
   }
-
-  const [gitVersions, { refetch: refetchGitVersions }] = createResource(
-    () => (versionPanelOpen() && isGitProject() ? worktree() : undefined),
-    async (directory) =>
-      listGitVersions({
-        client: sdk().client,
-        directory,
-        readFile: readWorktreeFile,
-      }),
-  )
-
-  const initProjectGit = async () => {
-    if (initializingGit()) return
-    setInitializingGit(true)
-    try {
-      const project = await initGitRepository({
-        client: sdk().client,
-        directory: worktree(),
-        initialCommitMessage: language.t("session.preview.versionManager.initialCommit"),
-      })
-      if (project) {
-        serverSync().set(
-          "project",
-          produce((draft) => {
-            const index = draft.findIndex((item) => item.id === project.id)
-            if (index >= 0) draft[index] = { ...draft[index], ...project }
-          }),
-        )
-      }
-      await sdk().client.vcs.get().catch(() => undefined)
-      void refetchGitVersions()
-      showToast({
-        variant: "success",
-        title: language.t("session.preview.versionManager.initSuccess"),
-      })
-    } catch (error) {
-      showToast({
-        variant: "error",
-        title: language.t("common.requestFailed"),
-        description: formatServerError(error, language.t),
-      })
-    } finally {
-      setInitializingGit(false)
-    }
-  }
-
-  const restoreGitVersion = async (entry: GitVersionEntry) => {
-    if (resettingVersion()) return
-    const confirmed = window.confirm(
-      language.t("session.preview.versionManager.resetConfirm", {
-        version: entry.version,
-        summary: entry.subject || language.t("session.preview.versionManager.noSummary"),
-      }),
-    )
-    if (!confirmed) return
-
-    setResettingVersion(true)
-    try {
-      await resetGitVersion({
-        client: sdk().client,
-        directory: worktree(),
-        hash: entry.hash,
-      })
-      refresh()
-      void refetchGitVersions()
-      setVersionPanelOpen(false)
-      showToast({
-        variant: "success",
-        title: language.t("session.preview.versionManager.resetSuccess", { version: entry.version }),
-      })
-    } catch (error) {
-      showToast({
-        variant: "error",
-        title: language.t("common.requestFailed"),
-        description: formatServerError(error, language.t),
-      })
-    } finally {
-      setResettingVersion(false)
-    }
-  }
-
-
 
   const [projectStructure, { refetch: refetchStructure }] = createResource(
 
@@ -825,6 +732,52 @@ export function WorkspacePreviewContent(props: {
     platform.openLink(url)
   }
 
+  const deployCtx = createMemo(() => {
+    const serverUrl = sdk().url
+    const connection = server.current
+    return {
+      client: sdk().client,
+      serverUrl,
+      directory: sdk().directory,
+      projectRoot: worktree(),
+      cliScript: resolveDeployCliScriptFromConnection(connection),
+      ...resolveDeployPtyAuth(connection, serverUrl),
+    }
+  })
+
+  const openCosPublish = () => {
+    const root = worktree()
+    void import("@/components/dialog-cos-publish").then((module) => {
+      dialog.show(() => <module.DialogCosPublish projectRoot={root} />)
+    })
+  }
+
+  async function loadPublishedDomains() {
+    setDomainsLoading(true)
+    try {
+      const { fetchDomainRegistry } = await import("@/pages/session/cos-deploy")
+      const data = await fetchDomainRegistry(deployCtx())
+      setPublishedDomains(data.domains)
+    } catch {
+      setPublishedDomains([])
+    } finally {
+      setDomainsLoading(false)
+    }
+  }
+
+  const openCosUndeploy = (domain: string) => {
+    const root = worktree()
+    void import("@/components/dialog-cos-undeploy").then((module) => {
+      dialog.show(() => (
+        <module.DialogCosUndeploy
+          projectRoot={root}
+          domain={domain}
+          onComplete={() => void loadPublishedDomains()}
+        />
+      ))
+    })
+  }
+
   const statusKey = createMemo(() => previewPhaseMessageKey(phase()))
 
   const showIframe = createMemo(() => {
@@ -1191,19 +1144,6 @@ export function WorkspacePreviewContent(props: {
 
         </Show>
 
-        <PreviewVersionManager
-          isGit={isGitProject}
-          loading={() => gitVersions.loading}
-          initializing={initializingGit}
-          resetting={resettingVersion}
-          versions={() => gitVersions() ?? []}
-          open={versionPanelOpen}
-          onOpenChange={setVersionPanelOpen}
-          onInitGit={() => void initProjectGit()}
-          onRefresh={() => void refetchGitVersions()}
-          onSelectVersion={(entry) => void restoreGitVersion(entry)}
-        />
-
         <Show when={showIframe()}>
           <TooltipV2 value={language.t("session.preview.select")}>
             <IconButtonV2
@@ -1262,6 +1202,69 @@ export function WorkspacePreviewContent(props: {
           </TooltipV2>
 
         </Show>
+
+        <DropdownMenu gutter={4} placement="bottom-end">
+          <DropdownMenu.Trigger
+            as={ButtonV2}
+            size="small"
+            variant="outline"
+            class="shrink-0 gap-1 px-2 data-[expanded]:bg-surface-base-active"
+            aria-label={language.t("session.preview.publish")}
+          >
+            {language.t("session.preview.publish")}
+            <Icon name="chevron-down" size="small" class="text-icon-weak" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="min-w-[140px]">
+              <DropdownMenu.Item onSelect={openCosPublish}>
+                <DropdownMenu.ItemLabel>{language.t("session.preview.publishCos")}</DropdownMenu.ItemLabel>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
+
+        <DropdownMenu gutter={4} placement="bottom-end" onOpenChange={(open) => open && void loadPublishedDomains()}>
+          <DropdownMenu.Trigger
+            as={ButtonV2}
+            size="small"
+            variant="outline"
+            class="shrink-0 gap-1 px-2 data-[expanded]:bg-surface-base-active"
+            aria-label={language.t("session.preview.undeploy")}
+          >
+            {language.t("session.preview.undeploy")}
+            <Icon name="chevron-down" size="small" class="text-icon-weak" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="min-w-[220px] max-h-[280px] overflow-y-auto">
+              <Show
+                when={!domainsLoading()}
+                fallback={
+                  <div class="px-3 py-2 text-12-regular text-text-weak">
+                    {language.t("session.preview.undeployCos.loading")}
+                  </div>
+                }
+              >
+                <Show
+                  when={publishedDomains().length > 0}
+                  fallback={
+                    <div class="px-3 py-2 text-12-regular text-text-weak">
+                      {language.t("session.preview.undeployCos.empty")}
+                    </div>
+                  }
+                >
+                  <For each={publishedDomains()}>
+                    {(entry) => (
+                      <DropdownMenu.Item onSelect={() => openCosUndeploy(entry.domain)}>
+                        <DropdownMenu.ItemLabel>{entry.domain}</DropdownMenu.ItemLabel>
+                        <DropdownMenu.ItemDescription>{entry.url}</DropdownMenu.ItemDescription>
+                      </DropdownMenu.Item>
+                    )}
+                  </For>
+                </Show>
+              </Show>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
 
         <TooltipV2 value={language.t("session.preview.openExternal")}>
 
