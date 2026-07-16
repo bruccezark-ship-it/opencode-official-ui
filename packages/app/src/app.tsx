@@ -47,6 +47,7 @@ import { SettingsProvider, useSettings } from "@/context/settings"
 import { TabsProvider, draftHref, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
+import { GitHubAuthProvider } from "@/components/github/auth"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
@@ -101,7 +102,9 @@ const TargetSessionRoute = () => {
     <Show when={requireServerKey(params.serverKey)} keyed>
       <ServerSDKProvider server={conn}>
         <ServerSyncProvider server={conn}>
-          <TargetSessionRouteContent />
+          <GitHubAuthProvider>
+            <TargetSessionRouteContent />
+          </GitHubAuthProvider>
         </ServerSyncProvider>
       </ServerSDKProvider>
     </Show>
@@ -115,7 +118,9 @@ function SelectedServerProviders(props: ParentProps) {
   return (
     <ServerKey>
       <ServerSDKProvider>
-        <ServerSyncProvider>{props.children}</ServerSyncProvider>
+        <ServerSyncProvider>
+          <GitHubAuthProvider>{props.children}</GitHubAuthProvider>
+        </ServerSyncProvider>
       </ServerSDKProvider>
     </ServerKey>
   )

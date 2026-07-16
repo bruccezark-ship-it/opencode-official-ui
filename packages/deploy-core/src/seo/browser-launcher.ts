@@ -1,8 +1,11 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execa } from 'execa';
 import type { Browser, LaunchOptions } from 'playwright-core';
+import { installChromiumHeadlessShellDirect } from './chromium-install.js';
+import { findSystemChromiumExecutable } from './ensure-playwright.js';
 
 type ChromiumType = {
   launch: (options?: LaunchOptions) => Promise<Browser>;
@@ -22,8 +25,14 @@ export function getPlaywrightCoreVersion(): string {
 
 export function resolvePlaywrightCliPath(): string {
   const require = createRequire(import.meta.url);
-  const packageJsonPath = require.resolve('playwright-core/package.json');
-  return join(dirname(packageJsonPath), 'cli.js');
+  try {
+    const packageJsonPath = require.resolve('playwright-core/package.json');
+    return join(dirname(packageJsonPath), 'cli.js');
+  } catch {
+    const homeRequire = createRequire(join(homedir(), '.opencode-deploy', 'package.json'));
+    const packageJsonPath = homeRequire.resolve('playwright-core/package.json');
+    return join(dirname(packageJsonPath), 'cli.js');
+  }
 }
 
 function getBundledExecutable(chromium: ChromiumType): string | undefined {
@@ -43,16 +52,27 @@ function getExpectedExecutablePath(chromium: ChromiumType): string {
   }
 }
 
-function shouldAutoInstallBrowser(): boolean {
+function shouldAutoInstallBrowser(chromium: ChromiumType): boolean {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
     return false;
+  }
+
+  if (browserInstallAttempted) {
+    return false;
+  }
+
+  // Remote single-file CLI often still inherits SKIP=1 from older UI builds.
+  // If the expected Chromium binary is missing, always allow a one-time download.
+  const expected = getExpectedExecutablePath(chromium);
+  if (expected !== '(未知)' && !existsSync(expected)) {
+    return true;
   }
 
   if (process.env.OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL === '1') {
     return false;
   }
 
-  return !browserInstallAttempted;
+  return true;
 }
 
 async function runPlaywrightCli(args: string[], label: string, onStatus?: (message: string) => void): Promise<void> {
@@ -66,9 +86,26 @@ async function runPlaywrightCli(args: string[], label: string, onStatus?: (messa
 }
 
 export async function installPlaywrightChromium(onStatus?: (message: string) => void): Promise<void> {
+  const systemChrome = findSystemChromiumExecutable();
+  if (systemChrome) {
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = systemChrome;
+    onStatus?.(`使用系统浏览器: ${systemChrome}`);
+    return;
+  }
+
+  try {
+    await installChromiumHeadlessShellDirect(onStatus);
+    return;
+  } catch (directError) {
+    onStatus?.(
+      `直连镜像安装失败，回退到 playwright install…（${directError instanceof Error ? directError.message : String(directError)}）`,
+    );
+  }
+
+  // Official CDN fallback (no broken npmmirror playwright host).
   await runPlaywrightCli(
     ['install', 'chromium'],
-    '正在自动下载 Chromium（首次约 150MB，请稍候）...',
+    '正在从官方源下载 Chromium（约 170MB，可能较慢）...',
     onStatus,
   );
 
@@ -87,7 +124,8 @@ export async function installPlaywrightChromium(onStatus?: (message: string) => 
 
 async function tryLaunchBrowser(chromium: ChromiumType): Promise<Browser> {
   const attempts: Array<{ label: string; options: LaunchOptions }> = [];
-  const envExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  const envExecutable =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim() || findSystemChromiumExecutable();
   const launchArgs = ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'];
   const launchDefaults: LaunchOptions = {
     headless: true,
@@ -97,7 +135,7 @@ async function tryLaunchBrowser(chromium: ChromiumType): Promise<Browser> {
 
   if (envExecutable) {
     attempts.push({
-      label: 'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH',
+      label: 'system-or-env-chromium',
       options: { ...launchDefaults, executablePath: envExecutable },
     });
   }
@@ -163,7 +201,7 @@ export async function launchHeadlessBrowser(
   try {
     return await tryLaunchBrowser(chromium);
   } catch (firstError) {
-    if (!shouldAutoInstallBrowser()) {
+    if (!shouldAutoInstallBrowser(chromium)) {
       throw firstError;
     }
 

@@ -68,6 +68,14 @@ describe("resolveDeployBrowsersPath", () => {
       OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL: "1",
     })
   })
+
+  test("allows runtime browser install for remote bootstrapped CLI", () => {
+    const remote = "/home/ubuntu/.opencode-deploy/cli/cli.mjs"
+    expect(resolveDeployBrowsersPath(remote)).toBe("/home/ubuntu/.opencode-deploy/browsers")
+    expect(deployBrowserEnv(remote)).toEqual({
+      PLAYWRIGHT_BROWSERS_PATH: "/home/ubuntu/.opencode-deploy/browsers",
+    })
+  })
 })
 
 describe("consumeDeployBuffer", () => {

@@ -217,6 +217,7 @@ export async function writeHostTextFiles(input: {
   projectRoot: string
   projectRelativeDir?: string
   files: Record<string, string>
+  finalizeErrorMessage?: string
 }) {
   await writeHostManifest({
     client: input.client,
@@ -225,7 +226,7 @@ export async function writeHostTextFiles(input: {
     projectRelativeDir: input.projectRelativeDir,
     manifest: buildTextManifest(input.files),
     tempDirPrefix: HOST_TEXT_TEMP_DIR,
-    finalizeErrorMessage: "preview-select-deploy-finalize",
+    finalizeErrorMessage: input.finalizeErrorMessage ?? "preview-select-deploy-finalize",
     textEncoding: "utf8",
   })
 }

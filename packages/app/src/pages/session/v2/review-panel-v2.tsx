@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import type { SnapshotFileDiff, VcsFileDiff } from "@opencode-ai/sdk/v2"
 import {
   SESSION_REVIEW_V2_SIDEBAR_WIDTH_MAX,
@@ -28,7 +28,6 @@ import {
   type RenderDiff,
 } from "@/pages/session/v2/review-diff-kinds"
 import type { ReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
-import { applyFileListKeyDown, SessionFileListV2 } from "@/pages/session/v2/session-file-list-v2"
 
 type ReviewDiff = SnapshotFileDiff | VcsFileDiff
 
@@ -55,13 +54,14 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
   const sdk = useSDK()
 
   const diffs = createMemo(() => props.diffs().filter(filterRenderableDiff))
-  const filteredFiles = createMemo(() =>
+  // Filter state remains for API compatibility but the search input is omitted;
+  // with an empty filter this is simply the full file list.
+  const files = createMemo(() =>
     filterReviewFiles(
       diffs().map((diff) => diff.file),
       props.state.filter(),
     ),
   )
-  const searching = createMemo(() => props.state.filter().trim().length > 0)
   const kinds = createMemo(() => reviewDiffKinds(diffs()))
   const activeDiff = createMemo(() => {
     // A focused comment takes over the preview until the preview applies it and
@@ -69,10 +69,9 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
     const focus = props.focusedComment
     if (focus && diffs().some((diff) => diff.file === focus.file)) return focus.file
     const active = props.activeFile
-    if (searching()) return active
-    const files = filteredFiles()
-    if (active && files.includes(active)) return active
-    return files[0]
+    const list = files()
+    if (active && list.includes(active)) return active
+    return list[0]
   })
   const activeItem = createMemo(() => diffs().find((diff) => diff.file === activeDiff()))
 
@@ -103,14 +102,13 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
           diffsReady={props.diffsReady}
           onSelectFile={props.onSelectFile}
           diffs={diffs}
-          filteredFiles={filteredFiles}
-          searching={searching}
+          files={files}
           kinds={kinds}
           activeDiff={activeDiff}
         />
       }
       activeFile={activeDiff()}
-      files={filteredFiles()}
+      files={files()}
       onSelectFile={props.onSelectFile}
       diffStyle={props.diffStyle}
       onDiffStyleChange={props.onDiffStyleChange}
@@ -153,38 +151,17 @@ function ReviewPanelV2Sidebar(props: {
   diffsReady: () => boolean
   onSelectFile: (path: string) => void
   diffs: () => RenderDiff[]
-  filteredFiles: () => string[]
-  searching: () => boolean
+  files: () => string[]
   kinds: () => ReturnType<typeof reviewDiffKinds>
   activeDiff: () => string | undefined
 }) {
   const language = useLanguage()
-  const [explicitHighlight, setExplicitHighlight] = createSignal<string | undefined>()
-  const highlightedPath = createMemo(() => {
-    if (!props.searching()) return undefined
-    const files = props.filteredFiles()
-    if (files.length === 0) return undefined
-    const explicit = explicitHighlight()
-    if (explicit && files.includes(explicit)) return explicit
-    return files[0]
-  })
-
-  const onFilterKeyDown = (event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
-    if (!props.searching()) return
-    applyFileListKeyDown(event, props.filteredFiles(), highlightedPath(), {
-      onHighlight: setExplicitHighlight,
-      onSelect: props.onSelectFile,
-    })
-  }
 
   return (
     <SessionReviewV2Sidebar
       open={props.state.sidebarOpened()}
       title={props.title}
       stats={<DiffChanges changes={props.diffs()} />}
-      filter={props.state.filter()}
-      onFilterChange={props.state.setFilter}
-      onFilterKeyDown={onFilterKeyDown}
       width={props.state.sidebarWidth()}
       onWidthChange={props.state.resizeSidebar}
       minWidth={SESSION_REVIEW_V2_SIDEBAR_WIDTH_MIN}
@@ -199,34 +176,13 @@ function ReviewPanelV2Sidebar(props: {
           </div>
         }
       >
-        <Show
-          when={props.searching()}
-          fallback={
-            <FileTreeV2
-              allowed={props.filteredFiles()}
-              kinds={props.kinds()}
-              draggable={false}
-              active={props.activeDiff()}
-              onFileClick={(node) => props.onSelectFile(node.path)}
-            />
-          }
-        >
-          <Show
-            when={props.filteredFiles().length > 0}
-            fallback={<div class="px-2 py-2 text-12-regular text-text-weak">{language.t("palette.empty")}</div>}
-          >
-            <SessionFileListV2
-              files={props.filteredFiles()}
-              kinds={props.kinds()}
-              active={props.activeDiff()}
-              highlighted={highlightedPath()}
-              onFileClick={(path) => {
-                setExplicitHighlight(path)
-                props.onSelectFile(path)
-              }}
-            />
-          </Show>
-        </Show>
+        <FileTreeV2
+          allowed={props.files()}
+          kinds={props.kinds()}
+          draggable={false}
+          active={props.activeDiff()}
+          onFileClick={(node) => props.onSelectFile(node.path)}
+        />
       </Show>
     </SessionReviewV2Sidebar>
   )

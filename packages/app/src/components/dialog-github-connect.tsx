@@ -1,15 +1,20 @@
 import { Button } from "@opencode-ai/ui/button"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
-import { Dialog } from "@opencode-ai/ui/dialog"
+import {
+  Dialog,
+  DialogBody,
+  DialogHeader,
+  DialogTitle,
+} from "@opencode-ai/ui/v2/dialog-v2"
 import { Spinner } from "@opencode-ai/ui/spinner"
 import { TextField } from "@opencode-ai/ui/text-field"
 import { Link } from "@/components/link"
 import { useLanguage } from "@/context/language"
-import { useGitHubAuth } from "@/components/github/auth"
+import { useGitHubAuth, type GitHubAuth } from "@/components/github/auth"
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
 
-export function DialogGitHubConnect(props: { onConnected?: () => void }) {
+export function DialogGitHubConnect(props: { onConnected?: (auth: GitHubAuth) => void }) {
   const dialog = useDialog()
   const language = useLanguage()
   const github = useGitHubAuth()
@@ -29,10 +34,16 @@ export function DialogGitHubConnect(props: { onConnected?: () => void }) {
   async function finishConnect(nextToken: string) {
     setStore({ mode: "connecting", error: undefined })
     try {
-      await github.saveToken(nextToken)
+      const username = await github.saveToken(nextToken)
       if (!alive.value) return
-      props.onConnected?.()
+      const auth: GitHubAuth = {
+        token: nextToken.trim(),
+        username: username || undefined,
+      }
+      // Close first, then open the projects dialog with the freshly saved auth.
+      // Do not re-read from another hook instance — pass the token explicitly.
       dialog.close()
+      queueMicrotask(() => props.onConnected?.(auth))
     } catch (error) {
       if (!alive.value) return
       setStore({
@@ -64,18 +75,21 @@ export function DialogGitHubConnect(props: { onConnected?: () => void }) {
   }
 
   return (
-    <Dialog title={language.t("github.connect.title")} transition>
-      <div class="flex flex-col gap-6 px-2.5 pb-3">
-        <div class="px-2.5 text-14-regular text-text-base">{language.t("github.connect.description")}</div>
+    <Dialog size="normal" fit>
+      <DialogHeader closeLabel={language.t("common.close")}>
+        <DialogTitle>{language.t("github.connect.title")}</DialogTitle>
+      </DialogHeader>
+      <DialogBody class="flex flex-col gap-6 px-4 pb-4">
+        <div class="text-14-regular text-text-base">{language.t("github.connect.description")}</div>
         <Switch>
           <Match when={store.mode === "connecting"}>
-            <div class="px-2.5 flex items-center gap-3 text-14-regular text-text-base">
+            <div class="flex items-center gap-3 text-14-regular text-text-base">
               <Spinner />
               <span>{language.t("github.connect.inProgress")}</span>
             </div>
           </Match>
           <Match when={store.mode === "device"}>
-            <div class="px-2.5 flex flex-col gap-4 text-14-regular text-text-base">
+            <div class="flex flex-col gap-4 text-14-regular text-text-base">
               <div>
                 {language.t("github.connect.device.prefix")}
                 <Link href={store.verificationUri}>{language.t("github.connect.device.link")}</Link>
@@ -90,7 +104,7 @@ export function DialogGitHubConnect(props: { onConnected?: () => void }) {
           </Match>
           <Match when={store.mode === "token"}>
             <form
-              class="px-2.5 flex flex-col gap-4"
+              class="flex flex-col gap-4"
               onSubmit={(event) => {
                 event.preventDefault()
                 void finishConnect(token())
@@ -117,7 +131,7 @@ export function DialogGitHubConnect(props: { onConnected?: () => void }) {
             </form>
           </Match>
           <Match when={true}>
-            <div class="px-2.5 flex flex-col gap-4">
+            <div class="flex flex-col gap-4">
               <Show when={store.error}>
                 <div class="text-14-regular text-text-critical-base">{store.error}</div>
               </Show>
@@ -135,7 +149,7 @@ export function DialogGitHubConnect(props: { onConnected?: () => void }) {
             </div>
           </Match>
         </Switch>
-      </div>
+      </DialogBody>
     </Dialog>
   )
 }

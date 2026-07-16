@@ -15,6 +15,9 @@ const META_MARKER_FILE = ".opencode-deploy-cli-meta"
 /** Reject empty / clearly truncated installs. */
 const MIN_BUNDLE_BYTES = 50_000
 
+/** Serialize bootstraps per serve directory to avoid interleaved stage uploads. */
+const bootstrapLocks = new Map<string, Promise<string>>()
+
 export type DeployCliBootstrapInput = {
   client: DirectorySDK["client"]
   serverUrl: string
@@ -53,7 +56,8 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 }
 
 async function fetchDeployCliBundle() {
-  const response = await fetch(BUNDLE_URL, { cache: "no-cache" })
+  // Cache-bust so a rebuilt smaller/larger bundle is never mixed with a stale cached copy.
+  const response = await fetch(`${BUNDLE_URL}?v=${Date.now()}`, { cache: "reload" })
   if (!response.ok) {
     throw new Error(
       `无法加载发布 CLI 包（${response.status}）。请先在仓库根目录执行 bun run build:deploy`,
@@ -175,11 +179,11 @@ async function probeRemoteCliPath(
   }
 }
 
-/**
- * Ensure the served host has a usable COS deploy CLI.
- * Uploads the UI-bundled single-file CLI to ~/.opencode-deploy/cli/cli.mjs when missing or stale.
- */
-export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Promise<string> {
+function bootstrapLockKey(input: DeployCliBootstrapInput) {
+  return `${input.serverUrl}::${input.directory}`
+}
+
+async function ensureRemoteDeployCliUnlocked(input: DeployCliBootstrapInput): Promise<string> {
   input.onStatus?.("正在准备发布 CLI 包…")
   const raw = await fetchDeployCliBundle()
   const expectedBytes = raw.byteLength
@@ -192,10 +196,14 @@ export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Pro
   }
 
   const base64 = arrayBufferToBase64(raw)
+  const expectedBase64Length = base64.length
   const chunks: string[] = []
   for (let i = 0; i < base64.length; i += CHUNK_SIZE) {
     chunks.push(base64.slice(i, i + CHUNK_SIZE))
   }
+
+  // Unique stage file avoids races with a concurrent/old upload still appending to cli.mjs.b64.
+  const stageName = `cli.mjs.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}.b64`
 
   await clearProjectMarker(input, PATH_MARKER_FILE)
   await clearProjectMarker(input, ERROR_MARKER_FILE)
@@ -206,9 +214,15 @@ export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Pro
     "const path=require('path')",
     "const dir=path.join(os.homedir(),'.opencode-deploy','cli')",
     "fs.mkdirSync(dir,{recursive:true})",
-    "const stage=path.join(dir,'cli.mjs.b64')",
+    // Remove leftover staging files from failed/interrupted installs (common size-mismatch cause).
+    "for(const name of fs.readdirSync(dir)){",
+    "  if(name==='cli.mjs.b64'||(/^cli\\.mjs\\..*\\.b64$/.test(name))){",
+    "    try{fs.unlinkSync(path.join(dir,name))}catch{}",
+    "  }",
+    "}",
+    `const stage=path.join(dir,${JSON.stringify(stageName)})`,
     "const target=path.join(dir,'cli.mjs')",
-    "try{fs.unlinkSync(stage)}catch{}",
+    "fs.writeFileSync(stage,'')",
     "try{fs.unlinkSync(target)}catch{}",
     `try{fs.unlinkSync(path.join(process.cwd(),${JSON.stringify(ERROR_MARKER_FILE)}))}catch{}`,
   ].join(";")
@@ -224,7 +238,8 @@ export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Pro
       "const fs=require('fs')",
       "const os=require('os')",
       "const path=require('path')",
-      "const stage=path.join(os.homedir(),'.opencode-deploy','cli','cli.mjs.b64')",
+      `const stage=path.join(os.homedir(),'.opencode-deploy','cli',${JSON.stringify(stageName)})`,
+      "if(!fs.existsSync(stage))throw new Error('stage missing: '+stage)",
       `fs.appendFileSync(stage,${JSON.stringify(chunk)})`,
     ].join(";")
 
@@ -242,20 +257,23 @@ export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Pro
     "const os=require('os')",
     "const path=require('path')",
     "const dir=path.join(os.homedir(),'.opencode-deploy','cli')",
-    "const stage=path.join(dir,'cli.mjs.b64')",
+    `const stage=path.join(dir,${JSON.stringify(stageName)})`,
     "const target=path.join(dir,'cli.mjs')",
     `const marker=path.join(process.cwd(),${JSON.stringify(PATH_MARKER_FILE)})`,
     `const errFile=path.join(process.cwd(),${JSON.stringify(ERROR_MARKER_FILE)})`,
     "try{",
+    "  if(!fs.existsSync(stage))throw new Error('stage missing')",
     "  const payload=fs.readFileSync(stage,'utf8').replace(/\\s+/g,'')",
     "  if(!payload)throw new Error('empty payload')",
+    `  if(payload.length!==${expectedBase64Length})throw new Error('b64 length mismatch: '+payload.length+' !== ${expectedBase64Length} (stale stage or concurrent upload; retry after: rm -rf ~/.opencode-deploy/cli)')`,
     "  const bytes=Buffer.from(payload,'base64')",
-    `  if(bytes.length!==${expectedBytes})throw new Error('size mismatch: '+bytes.length+' !== ${expectedBytes}')`,
+    `  if(bytes.length!==${expectedBytes})throw new Error('size mismatch: '+bytes.length+' !== ${expectedBytes} (stale stage or concurrent upload; retry after: rm -rf ~/.opencode-deploy/cli)')`,
     "  fs.writeFileSync(target,bytes)",
     "  try{fs.unlinkSync(stage)}catch{}",
     "  fs.writeFileSync(marker,target,'utf8')",
     "  process.exit(0)",
     "}catch(error){",
+    "  try{fs.unlinkSync(stage)}catch{}",
     "  fs.writeFileSync(errFile,(error&&error.message)?error.message:String(error),'utf8')",
     "  process.exit(1)",
     "}",
@@ -278,4 +296,23 @@ export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Pro
 
   input.onStatus?.("远程发布 CLI 安装完成")
   return installedPath.replace(/\\/g, "/")
+}
+
+/**
+ * Ensure the served host has a usable COS deploy CLI.
+ * Uploads the UI-bundled single-file CLI to ~/.opencode-deploy/cli/cli.mjs when missing or stale.
+ */
+export async function ensureRemoteDeployCli(input: DeployCliBootstrapInput): Promise<string> {
+  const key = bootstrapLockKey(input)
+  const pending = bootstrapLocks.get(key)
+  if (pending) {
+    input.onStatus?.("正在等待另一发布 CLI 安装完成…")
+    return pending
+  }
+
+  const run = ensureRemoteDeployCliUnlocked(input).finally(() => {
+    if (bootstrapLocks.get(key) === run) bootstrapLocks.delete(key)
+  })
+  bootstrapLocks.set(key, run)
+  return run
 }

@@ -778,6 +778,39 @@ export function WorkspacePreviewContent(props: {
     })
   }
 
+  const gitflowProjectRelative = createMemo(() => {
+    const structure = projectStructure()
+    if (!structure || structure.kind !== "node") return ""
+    const path = structure.packagePath || structure.rootDir || ""
+    return path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+  })
+
+  const gitflowProjectRoot = createMemo(() => {
+    const relative = gitflowProjectRelative()
+    const root = worktree()
+    return relative ? `${root.replace(/\\/g, "/").replace(/\/+$/, "")}/${relative}` : root
+  })
+
+  const canGitflow = createMemo(() => {
+    const structure = projectStructure()
+    return structure?.kind === "node" && !projectStructure.loading
+  })
+
+  const openGitflow = () => {
+    const root = gitflowProjectRoot()
+    const relative = gitflowProjectRelative()
+    void import("@/components/dialog-gitflow").then((module) => {
+      dialog.show(() => (
+        <module.DialogGitflow
+          projectRoot={root}
+          projectRelativeDir={relative || undefined}
+          readFile={readWorktreeFile}
+          listFiles={listWorktreeFiles}
+        />
+      ))
+    })
+  }
+
   const statusKey = createMemo(() => previewPhaseMessageKey(phase()))
 
   const showIframe = createMemo(() => {
@@ -1070,9 +1103,9 @@ export function WorkspacePreviewContent(props: {
 
     <div class="flex flex-col h-full overflow-hidden">
 
-      <div class="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border-weaker-base bg-background-base">
+      <div class="shrink-0 flex min-w-0 items-center gap-2 overflow-x-auto px-3 py-2 border-b border-border-weaker-base bg-background-base">
 
-        <div class="min-w-0 flex-1">
+        <div class="min-w-[10rem] flex-1 basis-[12rem]">
 
           <TextInputV2
 
@@ -1265,6 +1298,33 @@ export function WorkspacePreviewContent(props: {
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>
+
+        <Show when={canGitflow()}>
+          <TooltipV2 value={language.t("session.preview.gitflow")}>
+            <ButtonV2
+              size="small"
+              variant="outline"
+              class="shrink-0 gap-1 px-2"
+              aria-label={language.t("session.preview.gitflow")}
+              onClick={openGitflow}
+            >
+              <Icon name="branch" size="small" />
+              {language.t("session.preview.gitflow")}
+            </ButtonV2>
+          </TooltipV2>
+        </Show>
+
+        <TooltipV2 value={language.t("command.fileTree.toggle")}>
+          <IconButton
+            icon={layout.fileTree.opened() ? "file-tree-active" : "file-tree"}
+            variant="ghost"
+            size="small"
+            aria-label={language.t("command.fileTree.toggle")}
+            aria-pressed={layout.fileTree.opened()}
+            aria-controls="file-tree-panel"
+            onClick={() => layout.fileTree.toggle()}
+          />
+        </TooltipV2>
 
         <TooltipV2 value={language.t("session.preview.openExternal")}>
 

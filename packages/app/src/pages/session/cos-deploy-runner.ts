@@ -90,6 +90,11 @@ function deployCliPath(cliScript?: string) {
   return script
 }
 
+export function isRemoteBootstrappedDeployCli(cliScript?: string) {
+  const script = normalizeDeployPath(resolveDeployCliScript(cliScript))
+  return /\/\.opencode-deploy\/cli\/cli\.mjs$/.test(script)
+}
+
 export function resolveDeployBrowsersPath(cliScript?: string) {
   const override = import.meta.env.VITE_PLAYWRIGHT_BROWSERS_PATH
   if (override) return override.replace(/\\/g, "/")
@@ -118,10 +123,16 @@ export function resolveDeployNodeRuntime() {
 }
 
 export function deployBrowserEnv(cliScript?: string): Record<string, string> {
-  return {
+  const env: Record<string, string> = {
     PLAYWRIGHT_BROWSERS_PATH: resolveDeployBrowsersPath(cliScript),
-      OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL: "1",
   }
+  // Local package installs ship Chromium under packages/deploy-server/browsers.
+  // Remote single-file CLI has no browsers yet — allow first-time download when crawling.
+  // Do NOT set PLAYWRIGHT_DOWNLOAD_HOST to npmmirror playwright — builds/cft/* returns 404 there.
+  if (!isRemoteBootstrappedDeployCli(cliScript)) {
+    env.OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL = "1"
+  }
+  return env
 }
 
 function normalizeDeployPath(path: string) {

@@ -4,6 +4,8 @@ type Keys = keyof typeof en
 
 export const dict = {
   "ui.sessionReview.title": "会话变更",
+  "ui.sessionReview.title.git": "Git 变更",
+  "ui.sessionReview.title.branch": "分支变更",
   "ui.sessionReview.title.lastTurn": "上一轮变更",
   "ui.sessionReview.diffStyle.unified": "统一",
   "ui.sessionReview.diffStyle.split": "拆分",
@@ -20,6 +22,12 @@ export const dict = {
   "ui.sessionReview.largeDiff.title": "差异过大，无法渲染",
   "ui.sessionReview.largeDiff.meta": "限制：{{limit}} 行变更。当前：{{current}} 行变更。",
   "ui.sessionReview.largeDiff.renderAnyway": "仍然渲染",
+  "ui.sessionReviewV2.empty.noGit.title": "暂无跟踪的更改",
+  "ui.sessionReviewV2.empty.noGit.description": "在此项目中跟踪、审查和撤消更改",
+  "ui.sessionReviewV2.empty.noGit.action": "创建 Git 仓库",
+  "ui.sessionReviewV2.empty.noGit.actionLoading": "正在创建 Git 仓库...",
+  "ui.sessionReviewV2.empty.changes.title": "尚无文件更改",
+  "ui.sessionReviewV2.empty.changes.description": "项目更改将显示在此处",
   "ui.fileMedia.kind.image": "图片",
   "ui.fileMedia.kind.audio": "音频",
   "ui.fileMedia.state.removed": "{{kind}}已移除",

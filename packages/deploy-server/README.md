@@ -106,10 +106,18 @@ bun run setup-browser
 
 跳过安装：`SKIP_BROWSER_SETUP=1 bun install`
 
+远程单文件 CLI（`~/.opencode-deploy/cli/cli.mjs`）不包含浏览器。首次选用「浏览器爬取」时会自动：
+
+1. 将 `playwright-core` 安装到 serve 机 `~/.opencode-deploy/node_modules`
+2. 从 chrome-for-testing 国内镜像直连下载 Chromium Headless Shell（约 110MB）到 `~/.opencode-deploy/browsers`
+
+无需在服务器上手动执行安装命令。若系统已有 Chrome/Chromium，会优先复用。
+
 | 环境变量 | 说明 |
 |----------|------|
 | `PLAYWRIGHT_BROWSERS_PATH` | Chromium 目录 |
-| `OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL` | 设为 `1` 禁用运行时下载 |
+| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | 指定已有 Chrome/Chromium 可执行文件，跳过下载 |
+| `OPENCODE_DEPLOY_SKIP_BROWSER_INSTALL` | 设为 `1` 禁用运行时下载（本地完整安装默认开启；远程单文件 CLI 默认允许下载） |
 
 ## Web UI 配置
 

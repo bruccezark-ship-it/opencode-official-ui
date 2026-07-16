@@ -1,4 +1,5 @@
 import { launchHeadlessBrowser } from './browser-launcher.js';
+import { ensurePlaywrightCore } from './ensure-playwright.js';
 import { extractCrawledPaths } from './link-extractor.js';
 import { buildLocalUrl, waitForPageContent } from './page-renderer.js';
 
@@ -38,7 +39,7 @@ export async function crawlSpaRoutes(
     onStatus,
   } = options;
 
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await ensurePlaywrightCore(onStatus);
   onStatus?.('正在启动无头浏览器...');
   const browser = await launchHeadlessBrowser(chromium, { onStatus });
   const page = await browser.newPage();

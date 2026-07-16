@@ -1,5 +1,6 @@
 import type { Page } from 'playwright-core';
 import { launchHeadlessBrowser } from './browser-launcher.js';
+import { ensurePlaywrightCore } from './ensure-playwright.js';
 
 export function buildLocalUrl(serverUrl: string, routePath: string): string {
   const base = serverUrl.replace(/\/$/, '');
@@ -22,7 +23,7 @@ export async function renderRoutePages(options: {
   routes: string[];
   onStatus?: (message: string) => void;
 }): Promise<Map<string, string>> {
-  const { chromium } = await import('playwright-core');
+  const { chromium } = await ensurePlaywrightCore(options.onStatus);
   const browser = await launchHeadlessBrowser(chromium, { onStatus: options.onStatus });
   const page = await browser.newPage();
   const results = new Map<string, string>();

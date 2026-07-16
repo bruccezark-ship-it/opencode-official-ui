@@ -50,7 +50,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const sync = useSync()
   const sessionTabs = useTabs()
   const navigate = useNavigate()
-  const { params, sessionKey, tabs } = useSessionLayout()
+  const { params, sessionKey, tabs, view } = useSessionLayout()
   const sessionOwnership = createSessionOwnership(sessionKey)
   const openDialog = async <T,>(load: () => Promise<T>, show: (value: T) => void) => {
     const owner = sessionOwnership.capture()
@@ -486,6 +486,18 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   ]
 
   const viewCmds = () => [
+    viewCommand({
+      id: "review.toggle",
+      title: language.t("command.review.toggle"),
+      keybind: "mod+shift+r",
+      onSelect: () => view().reviewPanel.toggle(),
+    }),
+    viewCommand({
+      id: "fileTree.toggle",
+      title: language.t("command.fileTree.toggle"),
+      keybind: "mod+\\",
+      onSelect: () => layout.fileTree.toggle(),
+    }),
     viewCommand({
       id: "input.focus",
       title: language.t("command.input.focus"),

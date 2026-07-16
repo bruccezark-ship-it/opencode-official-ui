@@ -1,44 +1,69 @@
-import { Dialog } from "@opencode-ai/ui/dialog"
+import { Button } from "@opencode-ai/ui/button"
+import {
+  Dialog,
+  DialogBody,
+  DialogHeader,
+  DialogTitle,
+} from "@opencode-ai/ui/v2/dialog-v2"
 import { Icon } from "@opencode-ai/ui/icon"
 import { Spinner } from "@opencode-ai/ui/spinner"
-import { TextField } from "@opencode-ai/ui/text-field"
+import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
-import { createMemo, createResource, createSignal, For, Show } from "solid-js"
-import { useNavigate } from "@solidjs/router"
-import { useGlobal } from "@/context/global"
+import { For, Show, createSignal, onMount } from "solid-js"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
 import { useServer } from "@/context/server"
-import { useServerSync } from "@/context/server-sync"
-import { useTabs } from "@/context/tabs"
+import { useGlobal } from "@/context/global"
 import { fetchRepos, sshCloneUrl, type GitHubRepo } from "@/components/github/api"
-import { useGitHubAuth } from "@/components/github/auth"
 import { GitHubCloneError, resolveGitHubProjectPath } from "@/components/github/clone-repo"
 import { resolveHomeGitHubWorkingDirectory } from "@/components/github/target-directory"
-import { openHomeProjectWorkspace } from "@/pages/home-draft"
 import { showToast } from "@/utils/toast"
 
-export function DialogGitHubProjects() {
+export type DialogGitHubProjectsProps = {
+  token: string
+  username?: string
+  onDisconnect: () => void
+  onOpenProject: (directory: string) => void | Promise<void>
+  onReconnect: () => void
+}
+
+export function DialogGitHubProjects(props: DialogGitHubProjectsProps) {
   const language = useLanguage()
   const dialog = useDialog()
   const server = useServer()
-  const serverSync = useServerSync()
   const global = useGlobal()
-  const layout = useLayout()
-  const tabs = useTabs()
-  const navigate = useNavigate()
-  const github = useGitHubAuth()
 
   const [query, setQuery] = createSignal("")
   const [opening, setOpening] = createSignal<string | undefined>()
+  const [repos, setRepos] = createSignal<GitHubRepo[]>([])
+  const [loading, setLoading] = createSignal(true)
+  const [error, setError] = createSignal<string | undefined>()
 
-  const [repos] = createResource(
-    () => (github.connected() ? github.store().token : undefined),
-    async (token) => fetchRepos(token!),
-  )
+  const load = async () => {
+    const token = props.token.trim()
+    if (!token) {
+      setLoading(false)
+      setRepos([])
+      setError(undefined)
+      return
+    }
+    setLoading(true)
+    setError(undefined)
+    try {
+      setRepos(await fetchRepos(token))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setRepos([])
+    } finally {
+      setLoading(false)
+    }
+  }
 
-  const filtered = createMemo(() => {
-    const items = repos() ?? []
+  onMount(() => {
+    void load()
+  })
+
+  const filtered = () => {
+    const items = repos()
     const value = query().trim().toLowerCase()
     if (!value) return items
     return items.filter(
@@ -47,11 +72,11 @@ export function DialogGitHubProjects() {
         repo.fullName.toLowerCase().includes(value) ||
         (repo.description?.toLowerCase().includes(value) ?? false),
     )
-  })
+  }
 
-  const describeOpenError = (error: unknown) => {
-    if (error instanceof GitHubCloneError) {
-      switch (error.code) {
+  const describeOpenError = (err: unknown) => {
+    if (err instanceof GitHubCloneError) {
+      switch (err.code) {
         case "start":
           return language.t("github.open.cloneStartFailed")
         case "timeout":
@@ -62,23 +87,25 @@ export function DialogGitHubProjects() {
           return language.t("github.open.cloneFailed")
       }
     }
-    return error instanceof Error ? error.message : String(error)
+    return err instanceof Error ? err.message : String(err)
   }
 
   const openRepo = async (repo: GitHubRepo) => {
     if (opening()) return
     setOpening(repo.fullName)
-
     try {
       const conn = server.current
-      if (!conn) return
+      if (!conn) throw new Error(language.t("github.open.missingDirectory"))
 
-      const homedir = serverSync().data.path.home
       const serverCtx = global.ensureServerCtx(conn)
+      const homedir =
+        serverCtx.sync.data.path.home ||
+        (await serverCtx.sdk.client.path.get().then((x) => x.data?.home).catch(() => undefined))
+
       const working = resolveHomeGitHubWorkingDirectory({
         homedir,
         projects: serverCtx.projects.opened(),
-        serverProjects: serverSync().data.project,
+        serverProjects: serverCtx.sync.data.project,
       })
       if (!working) throw new Error(language.t("github.open.missingDirectory"))
 
@@ -92,21 +119,12 @@ export function DialogGitHubProjects() {
       })
 
       dialog.close()
-      await openHomeProjectWorkspace({
-        layout,
-        global,
-        conn,
-        tabs,
-        directory: projectPath,
-        activeServerKey: server.key,
-        setActiveServer: server.setActive,
-        navigate,
-      })
-    } catch (error) {
+      await props.onOpenProject(projectPath)
+    } catch (err) {
       showToast({
         variant: "error",
         title: language.t("github.open.failed"),
-        description: describeOpenError(error),
+        description: describeOpenError(err),
       })
     } finally {
       setOpening(undefined)
@@ -114,95 +132,106 @@ export function DialogGitHubProjects() {
   }
 
   return (
-    <Dialog
-      title={language.t("github.menu.tooltip")}
-      size="normal"
-      transition
-      action={
-        <Show when={github.connected()}>
-          <button
-            type="button"
-            class="shrink-0 px-2 text-12-regular text-text-weak hover:text-text-base"
-            onClick={() => {
-              github.disconnect()
-              dialog.close()
-            }}
-          >
-            {language.t("github.menu.disconnect")}
-          </button>
-        </Show>
-      }
-    >
-      <div class="flex flex-col gap-3 px-2.5 pb-3">
-        <Show when={github.store().username}>
-          <div class="px-2.5 text-12-regular text-text-weak">@{github.store().username}</div>
-        </Show>
+    <Dialog size="large" fit>
+      <DialogHeader closeLabel={language.t("common.close")}>
+        <DialogTitle>{language.t("github.menu.tooltip")}</DialogTitle>
+      </DialogHeader>
+      <DialogBody class="flex min-h-0 w-full flex-1 flex-col gap-3 px-4 pb-4">
+        <Show
+          when={props.token.trim()}
+          fallback={
+            <div class="flex flex-col items-start gap-4 py-2">
+              <div class="text-14-regular text-v2-text-text-base">{language.t("github.connect.description")}</div>
+              <Button size="normal" variant="primary" onClick={() => props.onReconnect()}>
+                {language.t("github.connect.action")}
+              </Button>
+            </div>
+          }
+        >
+          <div class="flex items-center justify-between gap-2">
+            <Show when={props.username} fallback={<span />}>
+              <div class="truncate text-12-regular text-v2-text-text-muted">@{props.username}</div>
+            </Show>
+            <button
+              type="button"
+              class="shrink-0 text-12-regular text-v2-text-text-muted hover:text-v2-text-text-base"
+              onClick={() => {
+                props.onDisconnect()
+                dialog.close()
+              }}
+            >
+              {language.t("github.menu.disconnect")}
+            </button>
+          </div>
 
-        <div class="px-2.5">
-          <TextField
-            autofocus
+          <TextInputV2
+            class="w-full"
+            appearance="large"
             placeholder={language.t("github.menu.search")}
             value={query()}
-            onChange={setQuery}
+            onInput={(event) => setQuery(event.currentTarget.value)}
           />
-        </div>
 
-        <div class="max-h-[min(420px,60vh)] overflow-y-auto px-1">
-          <Show
-            when={!repos.loading}
-            fallback={
-              <div class="flex items-center justify-center gap-2 px-3 py-8 text-14-regular text-text-weak">
-                <Spinner />
-                <span>{language.t("github.menu.loading")}</span>
-              </div>
-            }
-          >
+          <div class="min-h-[220px] max-h-[min(420px,55vh)] w-full overflow-y-auto">
             <Show
-              when={!repos.error}
+              when={!loading()}
               fallback={
-                <div class="px-3 py-4 text-14-regular text-text-critical-base">
-                  {repos.error instanceof Error ? repos.error.message : String(repos.error)}
+                <div class="flex items-center justify-center gap-2 px-3 py-8 text-14-regular text-v2-text-text-muted">
+                  <Spinner />
+                  <span>{language.t("github.menu.loading")}</span>
                 </div>
               }
             >
               <Show
-                when={filtered().length > 0}
+                when={!error()}
                 fallback={
-                  <div class="px-3 py-8 text-center text-14-regular text-text-weak">
-                    {language.t("github.menu.empty")}
+                  <div class="flex flex-col gap-3 px-1 py-4">
+                    <div class="text-14-regular text-text-critical-base">{error()}</div>
+                    <Button size="small" variant="ghost" onClick={() => void load()}>
+                      {language.t("wsl.onboarding.refresh")}
+                    </Button>
                   </div>
                 }
               >
-                <For each={filtered()}>
-                  {(repo) => (
-                    <button
-                      type="button"
-                      disabled={!!opening()}
-                      onClick={() => void openRepo(repo)}
-                      class="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-surface-raised-base-hover disabled:opacity-60"
-                    >
-                      <div class="flex w-full items-center gap-2">
-                        <Icon name="github" size="small" class="shrink-0 text-icon-weak" />
-                        <span class="min-w-0 flex-1 truncate text-14-medium text-text-strong">
-                          {repo.fullName}
-                        </span>
-                        <Show when={opening() === repo.fullName}>
-                          <Spinner class="size-3.5 shrink-0" />
-                        </Show>
-                      </div>
-                      <Show when={repo.description}>
-                        <div class="line-clamp-2 pl-6 text-12-regular text-text-weak">
-                          {repo.description}
+                <Show
+                  when={filtered().length > 0}
+                  fallback={
+                    <div class="px-1 py-8 text-center text-14-regular text-v2-text-text-muted">
+                      {language.t("github.menu.empty")}
+                    </div>
+                  }
+                >
+                  <For each={filtered()}>
+                    {(repo) => (
+                      <button
+                        type="button"
+                        disabled={!!opening()}
+                        onClick={() => void openRepo(repo)}
+                        class="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-v2-overlay-simple-overlay-hover disabled:opacity-60"
+                      >
+                        <div class="flex w-full items-center gap-2">
+                          <Icon name="github" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                          <span class="min-w-0 flex-1 truncate text-14-medium text-v2-text-text-base">
+                            {repo.fullName}
+                          </span>
+                          <Show when={opening() === repo.fullName}>
+                            <Spinner class="size-3.5 shrink-0" />
+                          </Show>
                         </div>
-                      </Show>
-                    </button>
-                  )}
-                </For>
+                        <Show when={repo.description}>
+                          <div class="line-clamp-2 pl-6 text-12-regular text-v2-text-text-muted">
+                            {repo.description}
+                          </div>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </Show>
               </Show>
             </Show>
-          </Show>
-        </div>
-      </div>
+          </div>
+        </Show>
+      </DialogBody>
     </Dialog>
   )
 }
