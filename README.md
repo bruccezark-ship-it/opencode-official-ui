@@ -14,7 +14,8 @@ openweb_ui/
 │   ├── core/           # 精简工具模块（encode、path 等）
 │   ├── schema/         # 共享 Schema 定义
 │   ├── deploy-core/    # COS 发布核心（在 serve 侧由 CLI 调用）
-│   └── deploy-server/  # COS 发布 CLI（经 PTY 在 serve 上执行）
+│   ├── deploy-server/  # COS 发布 CLI（经 PTY 在 serve 上执行）
+│   └── gitflow-core/   # GitFlow：检测项目并生成 GitHub Actions + SEO 脚本
 ├── patches/            # 依赖补丁
 └── package.json        # Monorepo 根配置
 ```
@@ -63,10 +64,25 @@ bun run dev
 | `VITE_OPENCODE_SERVER_HOST` | `localhost` | opencode serve 主机 |
 | `VITE_OPENCODE_SERVER_PORT` | `4096` | opencode serve 端口 |
 | `VITE_DEPLOY_CLI_SCRIPT` | — | COS 发布 CLI 在 **serve 机**上的绝对路径（仅路径） |
+| `VITE_PLAYWRIGHT_BROWSERS_PATH` | — | 可选：Chromium 安装目录（须在 serve 机可访问） |
+| `VITE_DEPLOY_NODE_RUNTIME` | `node` | 可选：serve 机上运行 deploy CLI 的 Node 可执行文件 |
+| `VITE_GITHUB_CLIENT_ID` | — | 可选：GitHub OAuth App Client ID（设备登录；也可用 PAT） |
 
 **腾讯云密钥等不得写入 Web UI `.env`。** 打开「COS发布」时若未配置，可在弹窗中填写，将自动写入 serve 端 `~/.opencode-deploy/config.json`。详见 [`packages/deploy-server/README.md`](packages/deploy-server/README.md)。
 
 开发模式下，UI 会连接 `http://<HOST>:<PORT>`。生产构建后，UI 默认连接同域（`location.origin`）。
+
+## 预览侧功能
+
+会话预览面板中可使用：
+
+- **COS 发布**：经 PTY 在 serve 机执行 `deploy-server` CLI，构建并上传至腾讯云 COS（含 SEO / CDN）。详见 [`packages/deploy-server/README.md`](packages/deploy-server/README.md)。
+- **GitFlow**：基于 `gitflow-core` 检测 Vite 项目结构，生成并写入：
+  - `.github/workflows/deploy-cos.yml`
+  - `scripts/generate-sitemap.mjs`
+  - `scripts/generate-html-md.mjs`
+  
+  推送到配置的部署分支即可触发 GitHub Actions 自动部署。
 
 ## 可用命令
 
