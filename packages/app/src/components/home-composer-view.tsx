@@ -9,10 +9,17 @@ export function HomeComposerView(props: { title: string; subtitle: string; child
     >
       <div
         aria-hidden="true"
+        class="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
+        style={{
+          "background-image": "url(/saas-tech-background.png)",
+        }}
+      />
+      <div
+        aria-hidden="true"
         class="pointer-events-none absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 80% 50% at 50% -20%, color-mix(in srgb, var(--v2-background-bg-layer-04) 40%, transparent), transparent)",
+            "linear-gradient(to bottom, color-mix(in srgb, var(--v2-background-bg-base) 55%, transparent), color-mix(in srgb, var(--v2-background-bg-base) 78%, transparent) 55%, var(--v2-background-bg-base))",
         }}
       />
       <div class="relative mx-auto flex w-full max-w-[1080px] flex-col px-6 pb-12 pt-[min(12vh,96px)]">

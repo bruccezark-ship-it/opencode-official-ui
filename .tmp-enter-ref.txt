@@ -1,0 +1,58 @@
+  const enterSelectMode = async () => {
+    if ((!showIframe() && !activeUrl()) || deployingSelect()) return
+    const structure = projectStructure()
+    if (!canSupportPreviewSelect(structure)) {
+      showPreviewSelectError({
+        titleKey: "session.preview.select.unavailable",
+        descriptionKey: "session.preview.select.unavailable.hint",
+      })
+      return
+    }
+
+    setDeployingSelect(true)
+    let enabled = false
+    try {
+      let deployed = await deployPreviewSelect()
+
+      if (!deployed.ok) {
+        console.error("[session-preview] preview select deploy failed:", deployed.reason, deployed, {
+          packagePath: structure.packagePath,
+          rootDir: structure.rootDir,
+          kind: structure.kind,
+          rootFiles: structure.rootFiles,
+          worktreeScoped: !isSdkWorktree(),
+          worktree: worktree(),
+          directory: sdk().directory,
+        })
+        showPreviewSelectError(resolvePreviewSelectDeployError(deployed))
+        return
+      }
+
+      if (deployed.refreshed) await reloadPreviewFrame()
+
+      let ready = await waitForPickerReady()
+
+      if (!ready) {
+        // Agent edits (e.g. removing a background image) can drop the injected script from the live page.
+        deployed = await deployPreviewSelect({ forceRefresh: true })
+        if (!deployed.ok) {
+          showPreviewSelectError(resolvePreviewSelectDeployError(deployed))
+          return
+        }
+        if (deployed.refreshed) await reloadPreviewFrame()
+        ready = await waitForPickerReady()
+      }
+
+      if (!ready) {
+        showPreviewSelectError(previewSelectPickerNotLoadedError())
+        return
+      }
+
+      previewSelectMode.set(true)
+      enabled = true
+      await activatePicker()
+    } finally {
+      setDeployingSelect(false)
+      if (!enabled) exitSelectMode()
+    }
+  }

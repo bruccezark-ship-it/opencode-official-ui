@@ -13,6 +13,7 @@ import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
 import { ServerSDK } from "./server-sdk"
+import { useServerAuth, useServerAuthConnected } from "./server-auth"
 import {
   bootstrapDirectory,
   bootstrapGlobal,
@@ -101,6 +102,7 @@ export type QueryOptionsApi = ReturnType<typeof makeQueryOptionsApi>
 
 export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const language = useLanguage()
+  const syncEnabled = useServerAuthConnected()
   const owner = getOwner()
   if (!owner) throw new Error("ServerSync must be created within owner")
 
@@ -124,7 +126,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const queryOptionsApi = makeQueryOptionsApi(serverSDK.scope, () => serverSDK.client, sdkFor)
 
   const [configQuery, providerQuery, pathQuery] = useQueries(() => ({
-    queries: [queryOptionsApi.globalConfig(), queryOptionsApi.providers(null), queryOptionsApi.path(null)],
+    queries: [
+      { ...queryOptionsApi.globalConfig(), enabled: syncEnabled() },
+      { ...queryOptionsApi.providers(null), enabled: syncEnabled() },
+      { ...queryOptionsApi.path(null), enabled: syncEnabled() },
+    ],
   }))
 
   const [globalStore, setGlobalStore] = createStore<GlobalStore>({
@@ -171,6 +177,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const bootstrap = useQuery(() => ({
     queryKey: [serverSDK.scope, "bootstrap"],
+    enabled: syncEnabled(),
     queryFn: async () => {
       await bootstrapGlobal({
         serverSDK: serverSDK.client,
@@ -512,8 +519,10 @@ export const { use: useServerSync, provider: ServerSyncProvider } = createSimple
     const global = useGlobal()
     const language = useLanguage()
     const server = useServer()
+    const auth = useServerAuth()
 
     createEffect(() => {
+      if (!auth.connected()) return
       const conn = props.server?.() ?? server.current
       if (!conn) return
       const release = global.ensureServerCtx(conn).sdk.event.retain()
@@ -523,6 +532,10 @@ export const { use: useServerSync, provider: ServerSyncProvider } = createSimple
     return createMemo<ServerSync>(() => {
       const conn = props.server?.() ?? server.current
       if (!conn) throw new Error(language.t("error.serverSDK.noServerAvailable"))
+      // Recreate sync when login lands or credentials change.
+      auth.connected()
+      auth.generation()
+      ServerConnection.fingerprint(conn)
       return global.ensureServerCtx(conn).sync
     })
   },

@@ -1,20 +1,16 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, on } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show, untrack, on } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
-import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { Icon } from "@opencode-ai/ui/v2/icon"
 import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
-import { DropdownMenu } from "@opencode-ai/ui/dropdown-menu"
-import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
@@ -65,8 +61,7 @@ import {
 } from "@/pages/session/preview-element-select"
 import { canSupportPreviewSelect, ensurePreviewSelectDeployed } from "@/pages/session/preview-select-deploy"
 import { requestAgentStartPreviewServer } from "@/pages/session/preview-agent-start"
-import { normalizeDeployDirectory } from "@/pages/session/preview-write-host-files"
-import { resolveDeployCliScriptFromConnection, resolveDeployPtyAuth } from "@/pages/session/cos-deploy"
+import { normalizeDeployDirectory, resolvePreviewWorktree } from "@/pages/session/preview-write-host-files"
 import { PreviewSelectLayerPicker } from "@/pages/session/preview-select-layer-picker"
 import {
   applyRefinedLocToElement,
@@ -74,8 +69,6 @@ import {
   refineLocSpanFromAst,
 } from "@/pages/session/preview-ast-refine"
 import { enrichSourceWithLoc, isPreciseConfidence } from "@/pages/session/preview-source-map"
-import { jumpToPreviewLoc } from "@/pages/session/preview-loc-jump"
-import { useFile } from "@/context/file"
 
 const PREVIEW_SELECT_READY_TIMEOUT_MS = 8_000
 const PREVIEW_SELECT_READY_RETRY_MS = 1_500
@@ -149,13 +142,10 @@ export function WorkspacePreviewContent(props: {
   const layout = useLayout()
   const local = useLocal()
   const platform = usePlatform()
-  const dialog = useDialog()
-  const { workspaceKey, tabs } = useSessionLayout()
+  const { workspaceKey } = useSessionLayout()
   const params = useParams<{ id?: string }>()
   const sync = useSync()
   const serverSync = useServerSync()
-  const server = useServer()
-  const file = useFile()
 
   const sdk = useSDK()
 
@@ -168,10 +158,6 @@ export function WorkspacePreviewContent(props: {
   const [layerCandidates, setLayerCandidates] = createSignal<PreviewElementInfo[] | undefined>()
   const [deployingSelect, setDeployingSelect] = createSignal(false)
   const [preparingSelect, setPreparingSelect] = createSignal(false)
-  const [publishedDomains, setPublishedDomains] = createSignal<
-    Array<{ domain: string; url: string; cosPath: string; publishedAt: string }>
-  >([])
-  const [domainsLoading, setDomainsLoading] = createSignal(false)
   let previewFrame: HTMLIFrameElement | undefined
 
 
@@ -233,7 +219,9 @@ export function WorkspacePreviewContent(props: {
 
 
 
-  const worktree = createMemo(() => sync().data.path?.worktree ?? sdk().directory)
+  const worktree = createMemo(() =>
+    resolvePreviewWorktree(sync().data.path?.worktree, sdk().directory),
+  )
 
   const worktreeRootDir = createMemo(() => relativePathFromTo(sdk().directory, worktree()))
 
@@ -732,85 +720,6 @@ export function WorkspacePreviewContent(props: {
     platform.openLink(url)
   }
 
-  const deployCtx = createMemo(() => {
-    const serverUrl = sdk().url
-    const connection = server.current
-    return {
-      client: sdk().client,
-      serverUrl,
-      directory: sdk().directory,
-      projectRoot: worktree(),
-      cliScript: resolveDeployCliScriptFromConnection(connection),
-      ...resolveDeployPtyAuth(connection, serverUrl),
-    }
-  })
-
-  const openCosPublish = () => {
-    const root = worktree()
-    void import("@/components/dialog-cos-publish").then((module) => {
-      dialog.show(() => <module.DialogCosPublish projectRoot={root} />)
-    })
-  }
-
-  async function loadPublishedDomains() {
-    setDomainsLoading(true)
-    try {
-      const { fetchDomainRegistry } = await import("@/pages/session/cos-deploy")
-      const data = await fetchDomainRegistry(deployCtx())
-      setPublishedDomains(data.domains)
-    } catch {
-      setPublishedDomains([])
-    } finally {
-      setDomainsLoading(false)
-    }
-  }
-
-  const openCosUndeploy = (domain: string) => {
-    const root = worktree()
-    void import("@/components/dialog-cos-undeploy").then((module) => {
-      dialog.show(() => (
-        <module.DialogCosUndeploy
-          projectRoot={root}
-          domain={domain}
-          onComplete={() => void loadPublishedDomains()}
-        />
-      ))
-    })
-  }
-
-  const gitflowProjectRelative = createMemo(() => {
-    const structure = projectStructure()
-    if (!structure || structure.kind !== "node") return ""
-    const path = structure.packagePath || structure.rootDir || ""
-    return path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
-  })
-
-  const gitflowProjectRoot = createMemo(() => {
-    const relative = gitflowProjectRelative()
-    const root = worktree()
-    return relative ? `${root.replace(/\\/g, "/").replace(/\/+$/, "")}/${relative}` : root
-  })
-
-  const canGitflow = createMemo(() => {
-    const structure = projectStructure()
-    return structure?.kind === "node" && !projectStructure.loading
-  })
-
-  const openGitflow = () => {
-    const root = gitflowProjectRoot()
-    const relative = gitflowProjectRelative()
-    void import("@/components/dialog-gitflow").then((module) => {
-      dialog.show(() => (
-        <module.DialogGitflow
-          projectRoot={root}
-          projectRelativeDir={relative || undefined}
-          readFile={readWorktreeFile}
-          listFiles={listWorktreeFiles}
-        />
-      ))
-    })
-  }
-
   const statusKey = createMemo(() => previewPhaseMessageKey(phase()))
 
   const showIframe = createMemo(() => {
@@ -960,17 +869,8 @@ export function WorkspacePreviewContent(props: {
     }
   }
 
-  const jumpToSelectionLoc = (loc: NonNullable<PreviewElementSelection["loc"]>) => {
-    jumpToPreviewLoc(
-      {
-        tab: file.tab,
-        load: file.load,
-        setSelectedLines: file.setSelectedLines,
-        openTab: (tab) => tabs().open(tab),
-        setActiveTab: (tab) => tabs().setActive(tab),
-      },
-      loc,
-    )
+  const jumpToSelectionLoc = (_loc: NonNullable<PreviewElementSelection["loc"]>) => {
+    // File tabs were removed; element select no longer opens a file viewer.
   }
 
   const applyElementSelection = (element: PreviewElementInfo, pathname: string) => {
@@ -1234,84 +1134,6 @@ export function WorkspacePreviewContent(props: {
 
           </TooltipV2>
 
-        </Show>
-
-        <DropdownMenu gutter={4} placement="bottom-end">
-          <DropdownMenu.Trigger
-            as={ButtonV2}
-            size="small"
-            variant="outline"
-            class="shrink-0 gap-1 px-2 data-[expanded]:bg-surface-base-active"
-            aria-label={language.t("session.preview.publish")}
-          >
-            {language.t("session.preview.publish")}
-            <Icon name="chevron-down" size="small" class="text-icon-weak" />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class="min-w-[140px]">
-              <DropdownMenu.Item onSelect={openCosPublish}>
-                <DropdownMenu.ItemLabel>{language.t("session.preview.publishCos")}</DropdownMenu.ItemLabel>
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu>
-
-        <DropdownMenu gutter={4} placement="bottom-end" onOpenChange={(open) => open && void loadPublishedDomains()}>
-          <DropdownMenu.Trigger
-            as={ButtonV2}
-            size="small"
-            variant="outline"
-            class="shrink-0 gap-1 px-2 data-[expanded]:bg-surface-base-active"
-            aria-label={language.t("session.preview.undeploy")}
-          >
-            {language.t("session.preview.undeploy")}
-            <Icon name="chevron-down" size="small" class="text-icon-weak" />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content class="min-w-[220px] max-h-[280px] overflow-y-auto">
-              <Show
-                when={!domainsLoading()}
-                fallback={
-                  <div class="px-3 py-2 text-12-regular text-text-weak">
-                    {language.t("session.preview.undeployCos.loading")}
-                  </div>
-                }
-              >
-                <Show
-                  when={publishedDomains().length > 0}
-                  fallback={
-                    <div class="px-3 py-2 text-12-regular text-text-weak">
-                      {language.t("session.preview.undeployCos.empty")}
-                    </div>
-                  }
-                >
-                  <For each={publishedDomains()}>
-                    {(entry) => (
-                      <DropdownMenu.Item onSelect={() => openCosUndeploy(entry.domain)}>
-                        <DropdownMenu.ItemLabel>{entry.domain}</DropdownMenu.ItemLabel>
-                        <DropdownMenu.ItemDescription>{entry.url}</DropdownMenu.ItemDescription>
-                      </DropdownMenu.Item>
-                    )}
-                  </For>
-                </Show>
-              </Show>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu>
-
-        <Show when={canGitflow()}>
-          <TooltipV2 value={language.t("session.preview.gitflow")}>
-            <ButtonV2
-              size="small"
-              variant="outline"
-              class="shrink-0 gap-1 px-2"
-              aria-label={language.t("session.preview.gitflow")}
-              onClick={openGitflow}
-            >
-              <Icon name="branch" size="small" />
-              {language.t("session.preview.gitflow")}
-            </ButtonV2>
-          </TooltipV2>
         </Show>
 
         <TooltipV2 value={language.t("command.fileTree.toggle")}>

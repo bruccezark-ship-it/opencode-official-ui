@@ -16,6 +16,7 @@ import {
 } from "@/pages/session/preview-select-vite-plugin"
 import {
   normalizeDeployDirectory,
+  resolvePreviewWorktree,
   resolveServeProjectRoot,
   writeHostTextFiles,
 } from "@/pages/session/preview-write-host-files"
@@ -36,6 +37,86 @@ export type PreviewSelectDeployResult =
       reason: "unsupported" | "missing-entry" | "write-failed" | "picker-unavailable"
       message?: string
     }
+
+/** i18n keys shown when preview element selection cannot be prepared. */
+export type PreviewSelectErrorToast = {
+  titleKey:
+    | "session.preview.select.unavailable"
+    | "session.preview.select.missingEntry"
+    | "session.preview.select.writeFailed"
+    | "session.preview.select.pickerUnavailable"
+    | "session.preview.select.pickerNotLoaded"
+    | "session.preview.select.deployFailed"
+  descriptionKey?:
+    | "session.preview.select.unavailable.hint"
+    | "session.preview.select.missingEntry.hint"
+    | "session.preview.select.writeFailed.noop"
+    | "session.preview.select.writeFailed.verify"
+    | "session.preview.select.writeFailed.hint"
+    | "session.preview.select.pickerUnavailable.hint"
+    | "session.preview.select.pickerNotLoaded.hint"
+  /** Extra technical detail (e.g. host write error). Prefer over descriptionKey when set. */
+  descriptionDetail?: string
+}
+
+export function resolvePreviewSelectDeployError(
+  result: Extract<PreviewSelectDeployResult, { ok: false }>,
+): PreviewSelectErrorToast {
+  if (result.reason === "unsupported") {
+    return {
+      titleKey: "session.preview.select.unavailable",
+      descriptionKey: "session.preview.select.unavailable.hint",
+    }
+  }
+  if (result.reason === "missing-entry") {
+    return {
+      titleKey: "session.preview.select.missingEntry",
+      descriptionKey: result.message ? undefined : "session.preview.select.missingEntry.hint",
+      descriptionDetail: result.message,
+    }
+  }
+  if (result.reason === "picker-unavailable") {
+    return {
+      titleKey: "session.preview.select.pickerUnavailable",
+      descriptionKey: "session.preview.select.pickerUnavailable.hint",
+    }
+  }
+  if (result.reason === "write-failed") {
+    if (result.message === "preview-select-deploy-noop-failed") {
+      return {
+        titleKey: "session.preview.select.writeFailed",
+        descriptionKey: "session.preview.select.writeFailed.noop",
+      }
+    }
+    if (result.message === "preview-select-deploy-verify-failed") {
+      return {
+        titleKey: "session.preview.select.writeFailed",
+        descriptionKey: "session.preview.select.writeFailed.verify",
+      }
+    }
+    if (result.message) {
+      return {
+        titleKey: "session.preview.select.writeFailed",
+        descriptionDetail: result.message,
+      }
+    }
+    return {
+      titleKey: "session.preview.select.writeFailed",
+      descriptionKey: "session.preview.select.writeFailed.hint",
+    }
+  }
+  return {
+    titleKey: "session.preview.select.deployFailed",
+    descriptionDetail: result.message,
+  }
+}
+
+export function previewSelectPickerNotLoadedError(): PreviewSelectErrorToast {
+  return {
+    titleKey: "session.preview.select.pickerNotLoaded",
+    descriptionKey: "session.preview.select.pickerNotLoaded.hint",
+  }
+}
 
 export const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 export const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
@@ -60,7 +141,36 @@ function workspaceAppRoot(structure: ProjectStructure) {
 }
 
 function sdkAppRoot(structure: ProjectStructure) {
-  return normalizeRelativePath(structure.rootDir || structure.packagePath || "")
+  // Empty rootDir means the SDK/worktree directory is already the app package.
+  // Do not fall back to packagePath, or writes become packages/<app>/... nested incorrectly.
+  if (typeof structure.rootDir === "string") return normalizeRelativePath(structure.rootDir)
+  return normalizeRelativePath(structure.packagePath || "")
+}
+
+/** Map a package-prefixed path to the path relative to the active read/write root. */
+export function resolveDeployRelativePath(
+  structure: ProjectStructure,
+  path: string,
+  input: { worktreeScoped: boolean },
+) {
+  const normalized = normalizeRelativePath(path)
+  if (!normalized) return normalized
+
+  if (input.worktreeScoped) {
+    return resolveInjectionReadPath(structure, normalized, { worktreeScoped: true }) || normalized
+  }
+
+  // SDK directory is the app package (rootDir === "").
+  if (structure.rootDir === "") {
+    const stripped = stripWorkspacePrefix(normalized, workspaceAppRoot(structure))
+    return stripped || normalized
+  }
+
+  return resolveInjectionReadPath(structure, normalized, { worktreeScoped: false }) || normalized
+}
+
+function structureRootDirLabel(structure: ProjectStructure) {
+  return structure.rootDir === "" ? '(package root)' : structure.rootDir || "(empty)"
 }
 
 function stripWorkspacePrefix(path: string, packageRoot: string) {
@@ -137,7 +247,10 @@ async function readInjectionEntry(input: {
   })) {
     try {
       const content = await input.readFile(candidate)
-      if (content) return { path: canonical, content }
+      // Empty files are still valid entry points; only skip missing reads.
+      if (typeof content !== "string") continue
+      // Always persist using the path that actually exists on the read/write root.
+      return { path: normalizeRelativePath(candidate) || canonical, content }
     } catch {
       // try next candidate
     }
@@ -199,17 +312,29 @@ export function listInjectionTargets(structure: ProjectStructure): InjectionTarg
   const raw = [
     joinPath(root, "index.html"),
     "index.html",
+    joinPath(root, "public/index.html"),
+    "public/index.html",
+    joinPath(root, "src/index.html"),
+    "src/index.html",
+    joinPath(root, "app/index.html"),
+    "app/index.html",
+    joinPath(root, "client/index.html"),
+    "client/index.html",
+    joinPath(root, "web/index.html"),
+    "web/index.html",
     joinPath(root, "app/layout.tsx"),
+    joinPath(root, "app/layout.ts"),
     joinPath(root, "app/layout.jsx"),
     joinPath(root, "app/layout.js"),
     joinPath(root, "src/app/layout.tsx"),
+    joinPath(root, "src/app/layout.ts"),
     joinPath(root, "src/app/layout.jsx"),
+    joinPath(root, "src/app/layout.js"),
     joinPath(root, "pages/_document.tsx"),
     joinPath(root, "pages/_document.jsx"),
     joinPath(root, "pages/_document.js"),
     joinPath(root, "src/pages/_document.tsx"),
     joinPath(root, "src/pages/_document.jsx"),
-    joinPath(root, "src/index.html"),
     joinPath(root, "index.htm"),
   ]
 
@@ -223,6 +348,11 @@ export function listInjectionTargets(structure: ProjectStructure): InjectionTarg
     targets.push({ path: normalized, kind })
   }
   return targets
+}
+
+/** HTML/layout targets used when strategy-specific lookup fails. */
+export function listFallbackInjectionTargets(structure: ProjectStructure): InjectionTarget[] {
+  return [...listInjectionTargets(structure), ...extraInjectionTargetsFromRootFiles(structure)]
 }
 
 export function canSupportPreviewSelect(structure: ProjectStructure | undefined) {
@@ -259,16 +389,17 @@ export function injectPickerTag(content: string, kind: InjectionTarget["kind"]) 
 }
 
 export function resolvePreviewSelectWriteContext(input: { directory: string; worktree: string }) {
+  const resolvedWorktree = resolvePreviewWorktree(input.worktree, input.directory)
   const directory = normalizeDeployDirectory(input.directory)
-  const worktree = normalizeDeployDirectory(input.worktree)
+  const worktree = normalizeDeployDirectory(resolvedWorktree)
   const projectRelativeDir =
-    worktree === directory ? undefined : relativePathFromTo(input.directory, input.worktree) || undefined
+    worktree === directory ? undefined : relativePathFromTo(input.directory, resolvedWorktree) || undefined
 
   return {
     directory: input.directory,
-    projectRoot: input.worktree,
+    projectRoot: resolvedWorktree,
     projectRelativeDir,
-    serveProjectRoot: resolveServeProjectRoot(input.directory, input.worktree, projectRelativeDir),
+    serveProjectRoot: resolveServeProjectRoot(input.directory, resolvedWorktree, projectRelativeDir),
   }
 }
 
@@ -404,39 +535,45 @@ export async function resolveInjectionTarget(input: {
     return { path: found.path, content: found.content, kind }
   }
 
-  if (strategy === "static") {
-    for (const path of [joinPath(root, "index.html"), "index.html"]) {
-      const entry = await readEntry(path, "html")
+  const tryTargets = async (targets: InjectionTarget[]) => {
+    const seen = new Set<string>()
+    for (const target of targets) {
+      if (!target.path || seen.has(target.path)) continue
+      seen.add(target.path)
+      const entry = await readEntry(target.path, target.kind)
       if (entry) return entry
     }
     return undefined
+  }
+
+  if (strategy === "static") {
+    const entry = await tryTargets([
+      { path: normalizeRelativePath(joinPath(root, "index.html")), kind: "html" },
+      { path: "index.html", kind: "html" },
+      { path: normalizeRelativePath(joinPath(root, "public/index.html")), kind: "html" },
+      { path: "public/index.html", kind: "html" },
+      { path: normalizeRelativePath(joinPath(root, "src/index.html")), kind: "html" },
+      { path: "src/index.html", kind: "html" },
+      ...extraInjectionTargetsFromRootFiles(input.structure).filter((item) => item.kind === "html"),
+    ])
+    if (entry) return entry
+    // Fall through to full HTML/layout scan below.
   }
 
   if (strategy === "next-app") {
-    for (const path of nextAppLayoutPaths(input.structure)) {
-      const entry = await readEntry(path, "layout")
-      if (entry) return entry
-    }
-    return undefined
+    const entry = await tryTargets(nextAppLayoutPaths(input.structure).map((path) => ({ path, kind: "layout" as const })))
+    if (entry) return entry
   }
 
   if (strategy === "next-pages") {
-    for (const path of nextPagesDocumentPaths(input.structure)) {
-      const entry = await readEntry(path, "layout")
-      if (entry) return entry
-    }
-    return undefined
-  }
-
-  const targets = [...listInjectionTargets(input.structure), ...extraInjectionTargetsFromRootFiles(input.structure)]
-  const seen = new Set<string>()
-  for (const target of targets) {
-    if (seen.has(target.path)) continue
-    seen.add(target.path)
-    const entry = await readEntry(target.path, target.kind)
+    const entry = await tryTargets(
+      nextPagesDocumentPaths(input.structure).map((path) => ({ path, kind: "layout" as const })),
+    )
     if (entry) return entry
   }
-  return undefined
+
+  // fallback / vite-plugin dual-inject / strategy-specific miss → scan common HTML & layout entries
+  return tryTargets(listFallbackInjectionTargets(input.structure))
 }
 
 async function resolveViteConfigPath(input: {
@@ -457,12 +594,18 @@ async function collectPreviewSelectDeployFiles(input: {
   pickerScript: string
   worktreeScoped?: boolean
 }) {
+  const worktreeScoped = input.worktreeScoped ?? false
+  const readContent = createInjectionReadFile({
+    structure: input.structure,
+    readFile: input.readFile,
+    worktreeScoped,
+  })
   const publicPath = resolvePreviewSelectPublicPath(input.structure)
   const files: Record<string, string> = {}
 
-  const existingPublic = await input.readFile(publicPath)
+  const existingPublic = await readContent(publicPath)
   if (existingPublic !== input.pickerScript) {
-    files[publicPath] = input.pickerScript
+    files[resolveDeployRelativePath(input.structure, publicPath, { worktreeScoped })] = input.pickerScript
   }
 
   // Always prefer an HTML/layout injection target so picker works without restart.
@@ -471,10 +614,17 @@ async function collectPreviewSelectDeployFiles(input: {
     structure: input.structure,
     readFile: input.readFile,
     strategy: input.strategy === "vite-plugin" ? "fallback" : input.strategy,
-    worktreeScoped: input.worktreeScoped,
+    worktreeScoped,
   })
   if (!injection && input.strategy !== "vite-plugin") {
-    return { ok: false as const, reason: "missing-entry" as const }
+    const root = resolvePreviewAppRoot(input.structure)
+    const hint = [
+      root ? `packagePath=${root}` : "packagePath=(root)",
+      `rootDir=${structureRootDirLabel(input.structure)}`,
+      worktreeScoped ? "worktreeScoped" : "sdkScoped",
+      "searched index.html/public/index.html/src/index.html/app layout",
+    ].join("; ")
+    return { ok: false as const, reason: "missing-entry" as const, message: hint }
   }
 
   if (injection) {
@@ -487,24 +637,33 @@ async function collectPreviewSelectDeployFiles(input: {
   if (input.strategy === "vite-plugin") {
     const root = resolvePreviewAppRoot(input.structure)
     const pluginPath = joinPath(root, PREVIEW_SELECT_VITE_PLUGIN_FILENAME)
-    const existingPlugin = await input.readFile(pluginPath)
+    const existingPlugin = await readContent(pluginPath)
     if (existingPlugin !== PREVIEW_SELECT_VITE_PLUGIN_SOURCE) {
-      files[pluginPath] = PREVIEW_SELECT_VITE_PLUGIN_SOURCE
+      files[resolveDeployRelativePath(input.structure, pluginPath, { worktreeScoped })] =
+        PREVIEW_SELECT_VITE_PLUGIN_SOURCE
     }
 
-    const vite = await resolveViteConfigPath({ structure: input.structure, readFile: input.readFile })
+    const vite = await resolveViteConfigPath({ structure: input.structure, readFile: readContent })
     if (vite) {
       const patched = patchViteConfig(vite.content)
       if (patched !== vite.content) {
-        files[vite.path] = patched
+        files[resolveDeployRelativePath(input.structure, vite.path, { worktreeScoped })] = patched
       }
     } else if (!injection) {
-      return { ok: false as const, reason: "missing-entry" as const }
+      return {
+        ok: false as const,
+        reason: "missing-entry" as const,
+        message: "no injectable HTML entry and no vite.config found",
+      }
     }
   }
 
   if (Object.keys(files).length === 0 && !injection) {
-    return { ok: false as const, reason: "missing-entry" as const }
+    return {
+      ok: false as const,
+      reason: "missing-entry" as const,
+      message: "no injectable HTML entry found",
+    }
   }
 
   return { ok: true as const, files }
@@ -557,9 +716,11 @@ export async function ensurePreviewSelectDeployed(input: {
     return { ok: false as const, reason: "picker-unavailable" as const }
   }
 
+  // Use the raw reader here so injection path candidates resolve to real on-disk paths
+  // (wrapping again would hide which candidate actually existed and break worktree writes).
   const planned = await collectPreviewSelectDeployFiles({
     structure: input.structure,
-    readFile: readInjection,
+    readFile: input.readFile,
     strategy,
     pickerScript,
     worktreeScoped: input.worktreeScoped,

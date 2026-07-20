@@ -1,0 +1,81 @@
+  const applyElementSelection = (element: PreviewElementInfo, pathname: string) => {
+    void (async () => {
+      const sessionID = params.id
+      const url = activeUrl()
+      const structure = projectStructure()
+      if (!sessionID || !url) return
+
+      let nextElement = element
+      if (nextElement.source?.file) {
+        nextElement = {
+          ...nextElement,
+          source: enrichSourceWithLoc(nextElement.source),
+        }
+      }
+
+      let loc = locSpanFromSource(nextElement.source, structure)
+      let snippet: string | undefined
+
+      const candidateFile = loc?.file ?? nextElement.source?.file
+      if (candidateFile && structure) {
+        try {
+          // Prefer worktree-relative path; fall back to sdk-relative when the
+          // session cwd is already the package (same path FileProvider uses).
+          const sdkPath = sdkRelativeSourcePath(candidateFile, structure)
+          const code =
+            (await readWorktreeFile(candidateFile)) ||
+            (sdkPath !== candidateFile ? await readFile(sdkPath) : undefined)
+          if (code) {
+            if (!isPreciseConfidence(loc?.confidence)) {
+              const refined = refineLocSpanFromAst({
+                code,
+                file: candidateFile,
+                element: nextElement,
+                structure,
+              })
+              if (refined) {
+                loc = refined
+                nextElement = applyRefinedLocToElement(nextElement, refined)
+              }
+            }
+            if (loc) snippet = extractSourceSnippet(code, loc, 8)
+          }
+        } catch {
+          // refine is best-effort; keep runtime/heuristic loc
+        }
+      }
+
+      const fallback = structure ? resolvePreviewSourceFiles({ url, structure }) : []
+      let sourceFiles =
+        structure && nextElement.source?.file
+          ? resolveSelectionSourceFiles({ structure, element: nextElement, fallbackFiles: fallback })
+          : fallback
+
+      if (loc && isPreciseConfidence(loc.confidence)) {
+        sourceFiles = [loc.file]
+      }
+
+      // File tabs / prompt @file refs resolve against sdk.directory, not the git worktree root.
+      sourceFiles = sourceFiles.map((path) => sdkRelativeSourcePath(path, structure))
+      if (loc) {
+        loc = { ...loc, file: sdkRelativeSourcePath(loc.file, structure) }
+      }
+
+      const selection: PreviewElementSelection = {
+        element: nextElement,
+        previewUrl: url,
+        pathname,
+        sourceFiles,
+        loc,
+        snippet,
+      }
+
+      previewSelection.set(selection)
+      exitSelectMode()
+
+      requestAnimationFrame(() => {
+        const editor = document.querySelector('[data-component="prompt-input"]') as HTMLElement | null
+        editor?.focus()
+      })
+    })()
+  }

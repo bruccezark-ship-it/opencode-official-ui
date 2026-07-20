@@ -3,23 +3,6 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
-  "ui.sessionReview.title": "Promjene sesije",
-  "ui.sessionReview.title.lastTurn": "Promjene u posljednjem potezu",
-  "ui.sessionReview.diffStyle.unified": "Ujedinjeno",
-  "ui.sessionReview.diffStyle.split": "Podijeljeno",
-  "ui.sessionReview.openFile": "Otvori fajl",
-  "ui.sessionReview.selection.line": "linija {{line}}",
-  "ui.sessionReview.selection.lines": "linije {{start}}-{{end}}",
-  "ui.sessionReview.expandAll": "Proširi sve",
-  "ui.sessionReview.collapseAll": "Sažmi sve",
-  "ui.sessionReview.change.added": "Dodano",
-  "ui.sessionReview.change.removed": "Uklonjeno",
-  "ui.sessionReview.change.modified": "Izmijenjeno",
-  "ui.sessionReview.image.loading": "Učitavanje...",
-  "ui.sessionReview.image.placeholder": "Slika",
-  "ui.sessionReview.largeDiff.title": "Diff je prevelik za prikaz",
-  "ui.sessionReview.largeDiff.meta": "Limit: {{limit}} izmijenjenih linija. Trenutno: {{current}} izmijenjenih linija.",
-  "ui.sessionReview.largeDiff.renderAnyway": "Prikaži svejedno",
   "ui.fileMedia.kind.image": "slika",
   "ui.fileMedia.kind.audio": "audio",
   "ui.fileMedia.state.removed": "Uklonjeno: {{kind}}",

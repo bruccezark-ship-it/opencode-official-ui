@@ -161,6 +161,11 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     return out
   }
 
+  const refreshAll = () => {
+    const dirs = Object.keys(tree.dir).filter((path) => path === "" || tree.dir[path]?.loaded)
+    return Promise.all(dirs.map((dir) => listDir(dir, { force: true })))
+  }
+
   return {
     listDir,
     expandDir,
@@ -169,6 +174,7 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     children,
     node: (path: string) => tree.node[path],
     isLoaded: (path: string) => Boolean(tree.dir[path]?.loaded),
+    refreshAll,
     reset,
   }
 }

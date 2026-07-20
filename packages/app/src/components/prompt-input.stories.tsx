@@ -28,7 +28,6 @@ function PromptInputExample() {
     comments: 0,
     tabs: [] as string[],
     activeTab: undefined as string | undefined,
-    reviewOpen: false,
   })
   const model = {
     current: () => ({ id: "claude-3-7-sonnet", name: "Claude 3.7 Sonnet", provider: { id: "anthropic" } }),
@@ -55,18 +54,14 @@ function PromptInputExample() {
       loading: false,
     },
     session: {
-      id: "story-session",
-      tabs: {
-        active: () => controls.activeTab,
-        all: () => controls.tabs,
-        open: (tab: string) => setControls("tabs", (tabs) => (tabs.includes(tab) ? tabs : [...tabs, tab])),
-        setActive: (tab: string) => setControls("activeTab", tab),
-      },
-      reviewPanel: {
-        opened: () => controls.reviewOpen,
-        open: () => setControls("reviewOpen", true),
-      },
+    id: "story-session",
+    tabs: {
+      active: () => controls.activeTab,
+      all: () => controls.tabs,
+      open: (tab: string) => setControls("tabs", (tabs) => (tabs.includes(tab) ? tabs : [...tabs, tab])),
+      setActive: (tab: string) => setControls("activeTab", tab),
     },
+  },
     newLayoutDesigns: true,
   }
   const addReviewComment = () => {
@@ -144,7 +139,6 @@ function PromptInputWithOpenDock() {
         open: () => {},
         setActive: (tab: string) => setControls("activeTab", tab),
       },
-      reviewPanel: { opened: () => false, open: () => {} },
     },
     newLayoutDesigns: true,
   }

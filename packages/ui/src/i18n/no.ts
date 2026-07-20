@@ -2,23 +2,6 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict: Record<Keys, string> = {
-  "ui.sessionReview.title": "Sesjonsendringer",
-  "ui.sessionReview.title.lastTurn": "Endringer i siste tur",
-  "ui.sessionReview.diffStyle.unified": "Samlet",
-  "ui.sessionReview.diffStyle.split": "Delt",
-  "ui.sessionReview.openFile": "Åpne fil",
-  "ui.sessionReview.selection.line": "linje {{line}}",
-  "ui.sessionReview.selection.lines": "linjer {{start}}-{{end}}",
-  "ui.sessionReview.expandAll": "Utvid alle",
-  "ui.sessionReview.collapseAll": "Fold sammen alle",
-  "ui.sessionReview.change.added": "Lagt til",
-  "ui.sessionReview.change.removed": "Fjernet",
-  "ui.sessionReview.change.modified": "Endret",
-  "ui.sessionReview.image.loading": "Laster...",
-  "ui.sessionReview.image.placeholder": "Bilde",
-  "ui.sessionReview.largeDiff.title": "Diff er for stor til å gjengi",
-  "ui.sessionReview.largeDiff.meta": "Grense: {{limit}} endrede linjer. Nåværende: {{current}} endrede linjer.",
-  "ui.sessionReview.largeDiff.renderAnyway": "Gjengi likevel",
   "ui.fileMedia.kind.image": "bilde",
   "ui.fileMedia.kind.audio": "lyd",
   "ui.fileMedia.state.removed": "Fjernet: {{kind}}",

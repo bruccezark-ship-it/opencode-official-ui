@@ -4,13 +4,37 @@ import { formatServerError } from "@/utils/server-errors"
 const PREVIEW_WRITE_PTY_TITLE = "__opencode_preview_write__"
 const HOST_BINARY_TEMP_DIR = ".opencode-host-write"
 const HOST_TEXT_TEMP_DIR = ".opencode-preview-select"
-const POLL_INTERVAL_MS = 500
+/** Fast enough to notice exits without drowning the server in GETs. */
+const POLL_INTERVAL_MS = 100
 const MAX_WAIT_MS = 120_000
-const BASE64_CHUNK_SIZE = 1200
+/**
+ * Keep under common ARG_MAX / cmdline limits (aligned with deploy-cli-bootstrap).
+ * Previously 1200 — each chunk spawned a full PTY lifecycle, so uploads felt minutes-long.
+ */
+const CHUNK_SIZE = 24_000
 const PTY_MISSING_GRACE_MS = 300
 
 export function normalizeDeployDirectory(path: string) {
   return path.replace(/\\/g, "/").replace(/\/+$/, "")
+}
+
+/**
+ * Preview select writes/reads relative to the git worktree when present.
+ * Non-git projects often report worktree as "" or "/" (filesystem root) — treat those
+ * as invalid and fall back to the session directory so inject lands in the project.
+ */
+export function resolvePreviewWorktree(pathWorktree: string | undefined, directory: string) {
+  const trimmed = pathWorktree?.trim()
+  if (!trimmed) return directory
+
+  const worktree = normalizeDeployDirectory(trimmed)
+  const dir = normalizeDeployDirectory(directory)
+  // "/" and Windows drive roots (e.g. "D:") are ancestors of every absolute path
+  // but are never a real project root for preview inject writes.
+  if (!worktree || worktree === "/" || /^[A-Za-z]:$/.test(worktree)) return directory
+  if (dir === worktree) return trimmed
+  if (dir.startsWith(`${worktree}/`)) return trimmed
+  return directory
 }
 
 function normalizeDeployPath(path: string) {
@@ -62,10 +86,10 @@ function utf8ToBase64(content: string) {
   return btoa(binary)
 }
 
-function splitBase64(value: string) {
+function splitPayload(value: string) {
   const chunks: string[] = []
-  for (let i = 0; i < value.length; i += BASE64_CHUNK_SIZE) {
-    chunks.push(value.slice(i, i + BASE64_CHUNK_SIZE))
+  for (let i = 0; i < value.length; i += CHUNK_SIZE) {
+    chunks.push(value.slice(i, i + CHUNK_SIZE))
   }
   return chunks.length > 0 ? chunks : [""]
 }
@@ -139,10 +163,14 @@ async function writeHostManifest(input: {
     input.projectRoot,
     input.projectRelativeDir,
   )
+  if (normalizeDeployPath(serveProjectRoot) === "/") {
+    throw new Error("拒绝写入文件系统根目录（worktree 无效，请使用项目目录）")
+  }
   const sessionId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
   const tempDir = `${input.tempDirPrefix}/${sessionId}`
-  const manifestPayload = utf8ToBase64(JSON.stringify(input.manifest))
-  const chunks = splitBase64(manifestPayload)
+  // Write the JSON manifest as UTF-8 chunks (no outer base64) — ~33% less payload and fewer PTYs.
+  const manifestPayload = JSON.stringify(input.manifest)
+  const chunks = splitPayload(manifestPayload)
 
   await runPtyScript({
     client: input.client,
@@ -156,7 +184,7 @@ async function writeHostManifest(input: {
 
   for (let index = 0; index < chunks.length; index++) {
     const chunk = chunks[index]!
-    const payloadPath = pathExpr(tempDir, "manifest.b64")
+    const payloadPath = pathExpr(tempDir, "manifest.json")
     const script =
       index === 0
         ? buildRootedScript(serveProjectRoot, `fs.writeFileSync(${payloadPath}, ${JSON.stringify(chunk)})`)
@@ -174,8 +202,8 @@ async function writeHostManifest(input: {
   const finalizeScript = buildRootedScript(
     serveProjectRoot,
     [
-      `const raw=fs.readFileSync(${pathExpr(tempDir, "manifest.b64")}, "utf8")`,
-      'const manifest=JSON.parse(Buffer.from(raw, "base64").toString("utf8"))',
+      `const raw=fs.readFileSync(${pathExpr(tempDir, "manifest.json")}, "utf8")`,
+      "const manifest=JSON.parse(raw)",
       "for (const [rel, encoded] of Object.entries(manifest)) {",
       "  const full=path.join(ROOT, rel)",
       "  fs.mkdirSync(path.dirname(full), { recursive: true })",

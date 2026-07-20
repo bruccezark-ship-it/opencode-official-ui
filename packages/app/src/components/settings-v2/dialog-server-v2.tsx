@@ -119,20 +119,6 @@ export const DialogServerV2: Component<{
               />
             </div>
           </div>
-          <div class="flex w-full min-w-0 flex-col gap-2">
-            <label class="settings-v2-server-dialog-label">{language.t("dialog.server.add.deployCli")}</label>
-            <TextInputV2
-              type="text"
-              appearance="large"
-              class="!w-full self-stretch"
-              value={controller.formDeployCliScript()}
-              placeholder={language.t("dialog.server.add.deployCliPlaceholder")}
-              disabled={controller.formBusy()}
-              onInput={(event) => controller.handleFormDeployCliScriptChange()(event.currentTarget.value)}
-              onKeyDown={keyDown}
-            />
-            <span class="text-12-regular text-text-weak">{language.t("dialog.server.add.deployCliHint")}</span>
-          </div>
         </div>
       </DialogBody>
       <DialogFooter>

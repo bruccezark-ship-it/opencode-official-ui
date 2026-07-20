@@ -55,7 +55,6 @@ import {
   createSessionComposerRegionController,
   SessionComposerRegion,
 } from "@/pages/session/composer"
-import { createSessionTabs } from "@/pages/session/helpers"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -435,10 +434,16 @@ export default function Page() {
         const current = tabs().tabs()
         if (current.all.length > 0 || current.active) return
 
-        const all = normalizeTabs(from.all)
+        const all = normalizeTabs(from.all).filter((tab) => tab !== "review" && !tab.startsWith("file://"))
         const active = from.active ? normalizeTab(from.active) : undefined
+        const nextActive =
+          active && all.includes(active) && active !== "review" && !active.startsWith("file://")
+            ? active
+            : all.includes("preview")
+              ? "preview"
+              : all[0]
         tabs().setAll(all)
-        tabs().setActive(active && all.includes(active) ? active : all[0])
+        tabs().setActive(nextActive)
 
         workspaceTabs().setAll([])
         workspaceTabs().setActive(undefined)
@@ -469,12 +474,6 @@ export default function Page() {
 
   const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const isChildSession = createMemo(() => !!info()?.parentID)
-  const tabState = createSessionTabs({
-    tabs,
-    pathFromTab: file.pathFromTab,
-    normalizeTab,
-  })
-  const activeFileTab = tabState.activeFileTab
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
   const historyLoading = timeline.history.loading
@@ -485,14 +484,6 @@ export default function Page() {
   const sessionSync = timeline.resource
   const userMessages = timeline.userMessages
   const visibleUserMessages = timeline.visibleUserMessages
-
-  createEffect(() => {
-    const tab = activeFileTab()
-    if (!tab) return
-
-    const path = file.pathFromTab(tab)
-    if (path) void file.load(path)
-  })
 
   createEffect(
     on(
@@ -775,20 +766,6 @@ export default function Page() {
     setActiveMessage,
     focusInput,
   })
-
-  createEffect(
-    on(
-      () => sdk().directory,
-      () => {
-        const tab = activeFileTab()
-        if (!tab) return
-        const path = file.pathFromTab(tab)
-        if (!path) return
-        void file.load(path, { force: true })
-      },
-      { defer: true },
-    ),
-  )
 
   const autoScroll = createAutoScroll({
     working: () => true,

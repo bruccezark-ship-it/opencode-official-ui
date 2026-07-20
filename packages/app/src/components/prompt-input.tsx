@@ -51,7 +51,6 @@ import { usePermission } from "@/context/permission"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
-import { createSessionTabs } from "@/pages/session/helpers"
 import { createTextFragment, getCursorPosition, setCursorPosition, setRangeEdge } from "./prompt-input/editor-dom"
 import { createPromptAttachments } from "./prompt-input/attachments"
 import { ACCEPTED_FILE_TYPES, pickAttachmentFiles } from "./prompt-input/files"
@@ -68,8 +67,6 @@ import { createPromptSubmit, type FollowupDraft } from "./prompt-input/submit"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PreviewElementChip } from "./prompt-input/preview-element-chip"
-import { jumpToPreviewLoc } from "@/pages/session/preview-loc-jump"
-import { locSpanFromSource } from "@/pages/session/preview-source-map"
 import type { PreviewElementSelection } from "@/pages/session/preview-element-select"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
@@ -112,10 +109,6 @@ export type PromptInputControls = {
       all: () => string[]
       open: (tab: string) => void | Promise<void>
       setActive: (tab: string) => void
-    }
-    reviewPanel: {
-      opened: () => boolean
-      open: () => void
     }
   }
   newLayoutDesigns: boolean
@@ -223,21 +216,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const params = useParams<{ id?: string }>()
   const previewElementSelection = layout.previewElementSelection(() => params.id)
   const platform = usePlatform()
-  const tabs = () => props.controls.session.tabs
 
-  const jumpToPreviewSelection = (selection: PreviewElementSelection) => {
-    const loc = selection.loc ?? locSpanFromSource(selection.element.source)
-    if (!loc) return
-    jumpToPreviewLoc(
-      {
-        tab: files.tab,
-        load: files.load,
-        setSelectedLines: files.setSelectedLines,
-        openTab: (tab) => tabs().open(tab),
-        setActiveTab: (tab) => tabs().setActive(tab),
-      },
-      loc,
-    )
+  const jumpToPreviewSelection = (_selection: PreviewElementSelection) => {
+    // File tabs were removed; preview element chips no longer jump into a file viewer.
   }
 
   let editorRef!: HTMLDivElement
@@ -291,77 +272,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const activeFileTab = createSessionTabs({
-    tabs,
-    pathFromTab: files.pathFromTab,
-    normalizeTab: (tab) => (tab.startsWith("file://") ? files.tab(tab) : tab),
-  }).activeFileTab
-
-  const commentInReview = (path: string) => {
-    const sessionID = props.controls.session.id
-    if (!sessionID) return false
-
-    const diffs = sync().data.session_diff[sessionID]
-    if (!diffs) return false
-    return diffs.some((diff) => diff.file === path)
-  }
-
   const openComment = (item: { path: string; commentID?: string; commentOrigin?: "review" | "file" }) => {
     if (!item.commentID) return
 
     const focus = { file: item.path, id: item.commentID }
     comments.setActive(focus)
-
-    const queueCommentFocus = (attempts = 6) => {
-      const schedule = (left: number) => {
-        requestAnimationFrame(() => {
-          comments.setFocus({ ...focus })
-          if (left <= 0) return
-          requestAnimationFrame(() => {
-            const current = comments.focus()
-            if (!current) return
-            if (current.file !== focus.file || current.id !== focus.id) return
-            schedule(left - 1)
-          })
-        })
-      }
-
-      schedule(attempts)
-    }
-
-    const openFileTab = () => {
-      const tab = files.tab(item.path)
-      void tabs().open(tab)
-      tabs().setActive(tab)
-      void Promise.resolve(files.load(item.path)).finally(() => queueCommentFocus())
-    }
-
-    const wantsReview = item.commentOrigin === "review" || (item.commentOrigin !== "file" && commentInReview(item.path))
-    if (wantsReview) {
-      openFileTab()
-      return
-    }
-
-    openFileTab()
+    comments.setFocus({ ...focus })
   }
 
-  const recent = createMemo(() => {
-    const all = tabs().all()
-    const active = activeFileTab()
-    const order = active ? [active, ...all.filter((x) => x !== active)] : all
-    const seen = new Set<string>()
-    const paths: string[] = []
-
-    for (const tab of order) {
-      const path = files.pathFromTab(tab)
-      if (!path) continue
-      if (seen.has(path)) continue
-      seen.add(path)
-      paths.push(path)
-    }
-
-    return paths
-  })
+  const recent = createMemo(() => [] as string[])
   const info = createMemo(() => (props.controls.session.id ? sync().session.get(props.controls.session.id) : undefined))
   const working = createMemo(() => sync().data.session_working(props.controls.session.id ?? ""))
   const imageAttachments = createMemo(() =>

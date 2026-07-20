@@ -324,6 +324,7 @@ export const { use: useServerSDK, provider: ServerSDKProvider } = createSimpleCo
     return createMemo<ServerSDK>(() => {
       const conn = props.server?.() ?? server.current
       if (!conn) throw new Error(language.t("error.serverSDK.noServerAvailable"))
+      ServerConnection.fingerprint(conn)
       return global.ensureServerCtx(conn).sdk
     })
   },

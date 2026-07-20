@@ -3,6 +3,8 @@ import { Tabs } from "@opencode-ai/ui/tabs"
 import { ResizeHandle } from "@opencode-ai/ui/resize-handle"
 import { createMediaQuery } from "@solid-primitives/media"
 import FileTree from "@/components/file-tree"
+import { FileTreeRefreshButton } from "@/components/file-tree-refresh-button"
+import { FileTreeUploadButton } from "@/components/file-tree-upload-button"
 import { useFile } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
@@ -68,6 +70,10 @@ export function WorkspacePreviewFileTree(props: {
             <Tabs.Trigger value="all" class="flex-1" classes={{ button: "w-full" }}>
               {language.t("session.files.all")}
             </Tabs.Trigger>
+            <div class="shrink-0 flex items-center gap-0.5">
+              <FileTreeRefreshButton />
+              <FileTreeUploadButton />
+            </div>
           </Tabs.List>
           <Tabs.Content value="all" class="bg-background-stronger px-3 py-0">
             <Switch>

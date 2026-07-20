@@ -251,6 +251,20 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     const setSelectedLines = (input: string, range: SelectedLineRange | null) =>
       withPath(input, (file) => view().setSelectedLines(file, range))
 
+    const refreshLoadedFiles = () => {
+      const files = new Set<string>()
+      for (const tab of tabs.all()) {
+        const filePath = path.pathFromTab(tab)
+        if (filePath) files.add(filePath)
+      }
+      for (const [filePath, state] of Object.entries(store.file)) {
+        if (state?.loaded || state?.content) files.add(filePath)
+      }
+      return Promise.all([...files].map((filePath) => load(filePath, { force: true })))
+    }
+
+    const refreshAll = () => Promise.all([tree.refreshAll(), refreshLoadedFiles()])
+
     onCleanup(() => {
       stop()
       viewCache.clear()
@@ -264,6 +278,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       tree: {
         list: tree.listDir,
         refresh: (input: string) => tree.listDir(input, { force: true }),
+        refreshAll,
         state: tree.dirState,
         children: tree.children,
         expand: tree.expandDir,

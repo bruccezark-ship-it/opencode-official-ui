@@ -3,24 +3,7 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
-  "ui.sessionReview.title": "Oturum değişiklikleri",
-  "ui.sessionReview.title.lastTurn": "Son tur değişiklikleri",
-  "ui.sessionReview.diffStyle.unified": "Birleşik",
-  "ui.sessionReview.diffStyle.split": "Bölünmüş",
-  "ui.sessionReview.openFile": "Dosyayı aç",
-  "ui.sessionReview.selection.line": "satır {{line}}",
-  "ui.sessionReview.selection.lines": "satırlar {{start}}-{{end}}",
-  "ui.sessionReview.expandAll": "Tümünü genişlet",
-  "ui.sessionReview.collapseAll": "Tümünü daralt",
 
-  "ui.sessionReview.change.added": "Eklendi",
-  "ui.sessionReview.change.removed": "Kaldırıldı",
-  "ui.sessionReview.change.modified": "Değiştirildi",
-  "ui.sessionReview.image.loading": "Yükleniyor...",
-  "ui.sessionReview.image.placeholder": "Görsel",
-  "ui.sessionReview.largeDiff.title": "Fark gösterimi için çok büyük",
-  "ui.sessionReview.largeDiff.meta": "Limit: {{limit}} değişen satır. Mevcut: {{current}} değişen satır.",
-  "ui.sessionReview.largeDiff.renderAnyway": "Yine de göster",
 
   "ui.fileMedia.kind.image": "görsel",
   "ui.fileMedia.kind.audio": "ses",

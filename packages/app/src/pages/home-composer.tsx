@@ -1,7 +1,6 @@
 import { Show, createEffect, createResource, untrack } from "solid-js"
 import { useSearchParams } from "@solidjs/router"
 import { PromptInput } from "@/components/prompt-input"
-import { GitHubProjectsMenu } from "@/components/github-projects-menu"
 import { HomeComposerView } from "@/components/home-composer-view"
 import { useComments } from "@/context/comments"
 import { usePrompt } from "@/context/prompt"
@@ -76,9 +75,6 @@ export function HomeComposer() {
               onSubmit={() => comments.clear()}
             />
           </Show>
-          <div class="mt-2 flex w-full justify-end">
-            <GitHubProjectsMenu />
-          </div>
         </div>
       </HomeComposerView>
     </div>

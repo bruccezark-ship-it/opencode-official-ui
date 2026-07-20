@@ -3,24 +3,7 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
-  "ui.sessionReview.title": "Sitzungsänderungen",
-  "ui.sessionReview.title.lastTurn": "Änderungen der letzten Runde",
-  "ui.sessionReview.diffStyle.unified": "Vereinheitlicht",
-  "ui.sessionReview.diffStyle.split": "Geteilt",
-  "ui.sessionReview.openFile": "Datei öffnen",
-  "ui.sessionReview.selection.line": "Zeile {{line}}",
-  "ui.sessionReview.selection.lines": "Zeilen {{start}}-{{end}}",
-  "ui.sessionReview.expandAll": "Alle erweitern",
-  "ui.sessionReview.collapseAll": "Alle reduzieren",
 
-  "ui.sessionReview.change.added": "Hinzugefügt",
-  "ui.sessionReview.change.removed": "Entfernt",
-  "ui.sessionReview.change.modified": "Geändert",
-  "ui.sessionReview.image.loading": "Wird geladen...",
-  "ui.sessionReview.image.placeholder": "Bild",
-  "ui.sessionReview.largeDiff.title": "Diff zu groß zum Rendern",
-  "ui.sessionReview.largeDiff.meta": "Limit: {{limit}} geänderte Zeilen. Aktuell: {{current}} geänderte Zeilen.",
-  "ui.sessionReview.largeDiff.renderAnyway": "Trotzdem rendern",
   "ui.fileMedia.kind.image": "bild",
   "ui.fileMedia.kind.audio": "audio",
   "ui.fileMedia.state.removed": "{{kind}} entfernt",

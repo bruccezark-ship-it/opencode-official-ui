@@ -1,10 +1,6 @@
 import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js"
 import { A } from "@solidjs/router"
 import { Mark } from "@opencode-ai/ui/logo"
-import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
-import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
-import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
-
 import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
@@ -15,8 +11,6 @@ import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
 import { resolveHomeDraftHref } from "@/pages/home-draft"
 import { stopWorkspacePreviewDevServer } from "@/pages/session/preview-runner"
-import { StatusPopoverV2 } from "@/components/status-popover"
-import { useSettingsCommand, useSettingsDialog } from "@/components/settings-dialog"
 import { createMediaQuery } from "@solid-primitives/media"
 import "./titlebar.css"
 
@@ -60,7 +54,6 @@ export function useTitlebarRightMount() {
 
 export function Titlebar(_props: { update?: TitlebarUpdate }) {
   const platform = usePlatform()
-  const language = useLanguage()
   const settings = useSettings()
   const useV2Titlebar = createMemo(() => settings.general.newLayoutDesigns())
   const mobile = createMediaQuery("(max-width: 767px)")
@@ -79,8 +72,6 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
     return undefined
   }
   const windowsControlsWidth = () => `${windowsControlsBaseWidth / Math.max(titlebarZoom(), 1)}px`
-
-  useSettingsCommand()
 
   const getWin = () => {
     if (platform.platform !== "desktop") return
@@ -163,11 +154,6 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
       >
         <TitlebarHomeLogo />
         <div class="flex-1" />
-        <TooltipV2 placement="bottom" value={language.t("status.popover.trigger")}>
-          <StatusPopoverV2 scope="server" />
-        </TooltipV2>
-        <TitlebarSettingsButton />
-        <TitlebarHelpButton />
         <Show when={windows() && !electronWindows()}>
           <div data-tauri-decorum-tb class="flex flex-row" />
         </Show>
@@ -214,43 +200,5 @@ function TitlebarHomeLogo() {
       <Mark class="shrink-0" />
       <span data-slot="titlebar-home-logo-text">尚网</span>
     </A>
-  )
-}
-
-function TitlebarSettingsButton() {
-  const language = useLanguage()
-  const openSettings = useSettingsDialog()
-
-  return (
-    <TooltipV2 placement="bottom" value={language.t("sidebar.settings")}>
-      <IconButtonV2
-        type="button"
-        variant="ghost-muted"
-        size="large"
-        class="shrink-0"
-        icon={<IconV2 name="settings-gear" />}
-        onClick={openSettings}
-        aria-label={language.t("sidebar.settings")}
-      />
-    </TooltipV2>
-  )
-}
-
-function TitlebarHelpButton() {
-  const language = useLanguage()
-  const platform = usePlatform()
-
-  return (
-    <TooltipV2 placement="bottom" value={language.t("sidebar.help")}>
-      <IconButtonV2
-        type="button"
-        variant="ghost-muted"
-        size="large"
-        class="shrink-0"
-        icon={<IconV2 name="help" />}
-        onClick={() => platform.openLink("https://opencode.ai/desktop-feedback")}
-        aria-label={language.t("sidebar.help")}
-      />
-    </TooltipV2>
   )
 }

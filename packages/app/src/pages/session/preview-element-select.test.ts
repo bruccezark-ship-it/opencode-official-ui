@@ -13,15 +13,18 @@ import {
   isPreviewSelectFilesReady,
   listInjectionTargets,
   previewSelectDeployNeedsServerRestart,
+  previewSelectPickerNotLoadedError,
   previewSelectViteConfigChanged,
   PREVIEW_SELECT_SCRIPT_MARKER,
+  resolveDeployRelativePath,
   resolveInjectionReadPath,
   resolveInjectionTarget,
+  resolvePreviewSelectDeployError,
   resolvePreviewSelectWriteContext,
 } from "@/pages/session/preview-select-deploy"
-import { normalizeMappedSourcePath } from "@/pages/session/preview-source-map"
+import { normalizeMappedSourcePath, sdkRelativeSourcePath } from "@/pages/session/preview-source-map"
 import { resolvePreviewSelectDeployStrategy } from "@/pages/session/preview-project"
-import { resolveServeProjectRoot } from "@/pages/session/preview-write-host-files"
+import { resolvePreviewWorktree, resolveServeProjectRoot } from "@/pages/session/preview-write-host-files"
 import {
   patchViteConfig,
   PREVIEW_SELECT_VITE_PLUGIN_MARKER,
@@ -284,6 +287,16 @@ describe("preview source map", () => {
     ).toBe("packages/app/src/App.tsx")
   })
 
+  test("sdkRelativeSourcePath strips packagePath when session is inside the package", () => {
+    expect(sdkRelativeSourcePath("packages/app/src/App.tsx", structure)).toBe("src/App.tsx")
+    expect(sdkRelativeSourcePath("src/App.tsx", structure)).toBe("src/App.tsx")
+  })
+
+  test("sdkRelativeSourcePath keeps worktree path when rootDir is set", () => {
+    const monorepoRoot = { ...structure, rootDir: "packages/app" }
+    expect(sdkRelativeSourcePath("packages/app/src/App.tsx", monorepoRoot)).toBe("packages/app/src/App.tsx")
+  })
+
   test("resolveSelectionSourceFiles prioritizes mapped source", () => {
     const files = resolveSelectionSourceFiles({
       structure,
@@ -341,6 +354,67 @@ describe("preview select deploy", () => {
     ).toBe(true)
 
     expect(canSupportPreviewSelect({ kind: "static", rootDir: "", rootFiles: [], workspaceRootFiles: [], packageJson: null, workspacePackageJson: null, viteConfig: null, workspaceRootDir: "", packagePath: "" })).toBe(true)
+  })
+
+  test("resolvePreviewSelectDeployError maps each failure step for the user", () => {
+    expect(resolvePreviewSelectDeployError({ ok: false, reason: "unsupported" })).toEqual({
+      titleKey: "session.preview.select.unavailable",
+      descriptionKey: "session.preview.select.unavailable.hint",
+    })
+    expect(resolvePreviewSelectDeployError({ ok: false, reason: "missing-entry" })).toEqual({
+      titleKey: "session.preview.select.missingEntry",
+      descriptionKey: "session.preview.select.missingEntry.hint",
+      descriptionDetail: undefined,
+    })
+    expect(
+      resolvePreviewSelectDeployError({
+        ok: false,
+        reason: "missing-entry",
+        message: "searched under packages/app (index.html, public/index.html, src/index.html, app layout)",
+      }),
+    ).toEqual({
+      titleKey: "session.preview.select.missingEntry",
+      descriptionKey: undefined,
+      descriptionDetail: "searched under packages/app (index.html, public/index.html, src/index.html, app layout)",
+    })
+    expect(resolvePreviewSelectDeployError({ ok: false, reason: "picker-unavailable" })).toEqual({
+      titleKey: "session.preview.select.pickerUnavailable",
+      descriptionKey: "session.preview.select.pickerUnavailable.hint",
+    })
+    expect(
+      resolvePreviewSelectDeployError({
+        ok: false,
+        reason: "write-failed",
+        message: "preview-select-deploy-verify-failed",
+      }),
+    ).toEqual({
+      titleKey: "session.preview.select.writeFailed",
+      descriptionKey: "session.preview.select.writeFailed.verify",
+    })
+    expect(
+      resolvePreviewSelectDeployError({
+        ok: false,
+        reason: "write-failed",
+        message: "preview-select-deploy-noop-failed",
+      }),
+    ).toEqual({
+      titleKey: "session.preview.select.writeFailed",
+      descriptionKey: "session.preview.select.writeFailed.noop",
+    })
+    expect(
+      resolvePreviewSelectDeployError({
+        ok: false,
+        reason: "write-failed",
+        message: "EACCES: permission denied",
+      }),
+    ).toEqual({
+      titleKey: "session.preview.select.writeFailed",
+      descriptionDetail: "EACCES: permission denied",
+    })
+    expect(previewSelectPickerNotLoadedError()).toEqual({
+      titleKey: "session.preview.select.pickerNotLoaded",
+      descriptionKey: "session.preview.select.pickerNotLoaded.hint",
+    })
   })
 
   test("lists multiple injection targets", () => {
@@ -742,6 +816,35 @@ describe("preview select deploy", () => {
     expect(context.serveProjectRoot).toBe("D:/huagong")
   })
 
+  test("resolvePreviewWorktree falls back when git worktree is missing", () => {
+    expect(resolvePreviewWorktree(undefined, "/project")).toBe("/project")
+    expect(resolvePreviewWorktree("", "/project")).toBe("/project")
+    expect(resolvePreviewWorktree("   ", "/project")).toBe("/project")
+    expect(resolvePreviewWorktree("/repo", "/project")).toBe("/project")
+    expect(resolvePreviewWorktree("/", "/home/ubuntu/pnpm_workspace/packages/v1")).toBe(
+      "/home/ubuntu/pnpm_workspace/packages/v1",
+    )
+    expect(resolvePreviewWorktree("D:\\", "D:/huagong")).toBe("D:/huagong")
+    expect(resolvePreviewWorktree("D:/", "D:/huagong")).toBe("D:/huagong")
+    expect(resolvePreviewWorktree("/home/ubuntu/pnpm_workspace", "/home/ubuntu/pnpm_workspace/packages/v1")).toBe(
+      "/home/ubuntu/pnpm_workspace",
+    )
+    expect(resolvePreviewWorktree("/home/ubuntu/pnpm_workspace/packages/v1", "/home/ubuntu/pnpm_workspace/packages/v1")).toBe(
+      "/home/ubuntu/pnpm_workspace/packages/v1",
+    )
+  })
+
+  test("resolvePreviewSelectWriteContext falls back when worktree is empty", () => {
+    const context = resolvePreviewSelectWriteContext({
+      directory: "/project",
+      worktree: "",
+    })
+
+    expect(context.projectRoot).toBe("/project")
+    expect(context.projectRelativeDir).toBeUndefined()
+    expect(context.serveProjectRoot).toBe("/project")
+  })
+
   test("resolvePreviewSelectWriteContext resolves monorepo worktree offset", () => {
     const context = resolvePreviewSelectWriteContext({
       directory: "D:/repo",
@@ -787,11 +890,7 @@ describe("preview select deploy", () => {
       packagePath: "packages/app",
     }
 
-    const readFile = createInjectionReadFile({
-      structure,
-      worktreeScoped: true,
-      readFile: async (path) => (path === "index.html" ? "<html><body></body></html>" : undefined),
-    })
+    const readFile = async (path: string) => (path === "index.html" ? "<html><body></body></html>" : undefined)
 
     const target = await resolveInjectionTarget({
       structure,
@@ -800,8 +899,60 @@ describe("preview select deploy", () => {
       worktreeScoped: true,
     })
 
-    expect(target?.path).toBe("packages/app/index.html")
+    // Prefer the on-disk path that actually read successfully (worktree is already package-scoped).
+    expect(target?.path).toBe("index.html")
     expect(target?.content).toContain("<html>")
+  })
+
+  test("resolveInjectionTarget finds public/index.html when root index is missing", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["public", "package.json"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { start: "react-scripts start" } },
+      workspacePackageJson: null,
+      viteConfig: null,
+      workspaceRootDir: "",
+      packagePath: "",
+    }
+
+    const target = await resolveInjectionTarget({
+      structure,
+      readFile: async (path) =>
+        path === "public/index.html" ? "<html><body></body></html>" : undefined,
+      strategy: "fallback",
+      worktreeScoped: true,
+    })
+
+    expect(target?.path).toBe("public/index.html")
+    expect(target?.content).toContain("<html>")
+  })
+
+  test("resolveInjectionTarget falls back to index.html when next layout is missing", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["index.html", "package.json"],
+      workspaceRootFiles: [],
+      packageJson: {
+        scripts: { dev: "next dev" },
+        dependencies: { next: "14.0.0" },
+      },
+      workspacePackageJson: null,
+      viteConfig: null,
+      workspaceRootDir: "",
+      packagePath: "",
+    }
+
+    const target = await resolveInjectionTarget({
+      structure,
+      readFile: async (path) => (path === "index.html" ? "<html><body></body></html>" : undefined),
+      strategy: "next-app",
+      worktreeScoped: false,
+    })
+
+    expect(target?.path).toBe("index.html")
   })
 
   test("resolveInjectionTarget finds index.html via sdk rootDir in monorepo sibling package", async () => {
@@ -817,21 +968,61 @@ describe("preview select deploy", () => {
       packagePath: "packages/web",
     }
 
-    const readFile = createInjectionReadFile({
-      structure,
-      worktreeScoped: false,
-      readFile: async (path) =>
-        path === "../web/index.html" ? "<html><body></body></html>" : undefined,
-    })
-
     const target = await resolveInjectionTarget({
       structure,
-      readFile,
+      readFile: async (path) =>
+        path === "../web/index.html" ? "<html><body></body></html>" : undefined,
       strategy: "fallback",
       worktreeScoped: false,
     })
 
-    expect(target?.path).toBe("packages/web/index.html")
+    expect(target?.path).toBe("../web/index.html")
     expect(target?.content).toContain("<html>")
+  })
+
+  test("resolveDeployRelativePath strips packagePath when sdk is already inside the package", () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["index.html"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "vite" } },
+      workspacePackageJson: null,
+      viteConfig: "vite.config.ts",
+      workspaceRootDir: "",
+      packagePath: "packages/app",
+    }
+
+    expect(resolveDeployRelativePath(structure, "packages/app/index.html", { worktreeScoped: false })).toBe(
+      "index.html",
+    )
+    expect(
+      resolveDeployRelativePath(structure, "packages/app/public/__opencode_preview_select__.js", {
+        worktreeScoped: false,
+      }),
+    ).toBe("public/__opencode_preview_select__.js")
+  })
+
+  test("resolveInjectionTarget writes index.html not nested packagePath when sdk is package root", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["index.html", "package.json"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "vite" } },
+      workspacePackageJson: null,
+      viteConfig: "vite.config.ts",
+      workspaceRootDir: "",
+      packagePath: "packages/app",
+    }
+
+    const target = await resolveInjectionTarget({
+      structure,
+      readFile: async (path) => (path === "index.html" ? "<html><body></body></html>" : undefined),
+      strategy: "fallback",
+      worktreeScoped: false,
+    })
+
+    expect(target?.path).toBe("index.html")
   })
 })

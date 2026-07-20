@@ -11,21 +11,16 @@ import { ThemeProvider } from "@opencode-ai/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
 import { type BaseRouterProps, Navigate, Route, Router, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { Effect } from "effect"
 import {
   type Component,
   createEffect,
   createMemo,
   createRenderEffect,
   createResource,
-  createSignal,
   ErrorBoundary,
-  For,
   type JSX,
-  onCleanup,
   type ParentProps,
   Show,
-  startTransition,
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
@@ -42,17 +37,17 @@ import { NotificationProvider } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
-import { ServerConnection, ServerProvider, serverName, useServer } from "@/context/server"
+import { ServerConnection, ServerProvider, useServer } from "@/context/server"
+import { ServerAuthProvider, useServerAuth } from "@/context/server-auth"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { TabsProvider, draftHref, useTabs, type DraftTab } from "@/context/tabs"
+import { HomeGuestComposer } from "@/pages/home-guest-composer"
+import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
-import { GitHubAuthProvider } from "@/components/github/auth"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
 import { ErrorPage } from "./pages/error"
-import { checkServerHealth as checkServerHealthRaw } from "./utils/server-health"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
 import { pathKey } from "@/utils/path-key"
 
@@ -102,9 +97,7 @@ const TargetSessionRoute = () => {
     <Show when={requireServerKey(params.serverKey)} keyed>
       <ServerSDKProvider server={conn}>
         <ServerSyncProvider server={conn}>
-          <GitHubAuthProvider>
-            <TargetSessionRouteContent />
-          </GitHubAuthProvider>
+          <TargetSessionRouteContent />
         </ServerSyncProvider>
       </ServerSDKProvider>
     </Show>
@@ -118,9 +111,7 @@ function SelectedServerProviders(props: ParentProps) {
   return (
     <ServerKey>
       <ServerSDKProvider>
-        <ServerSyncProvider>
-          <GitHubAuthProvider>{props.children}</GitHubAuthProvider>
-        </ServerSyncProvider>
+        <ServerSyncProvider>{props.children}</ServerSyncProvider>
       </ServerSDKProvider>
     </ServerKey>
   )
@@ -284,6 +275,16 @@ function HomeRoute() {
 }
 
 function HomeRouteContent() {
+  const auth = useServerAuth()
+
+  return (
+    <Show when={auth.connected() ? auth.generation() : 0} keyed fallback={<HomeGuestComposer />}>
+      <HomeRouteConnectedContent />
+    </Show>
+  )
+}
+
+function HomeRouteConnectedContent() {
   const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const navigate = useNavigate()
   const tabs = useTabs()
@@ -535,10 +536,6 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
 function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; startup?: Promise<void> }>) {
   const server = useServer()
   const platform = usePlatform()
-  const fetcher = platform.fetch ?? globalThis.fetch
-
-  const [checkMode, setCheckMode] = createSignal<"blocking" | "background">("blocking")
-  const [failReason, setFailReason] = createSignal<{ unauthorized?: boolean } | undefined>()
 
   // Drop a persisted default that no longer exists in the server list (common after
   // setting a remote as default then removing it / opening a clean session).
@@ -549,48 +546,8 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; start
     })
   })
 
-  // Re-run the gate whenever the active server changes (e.g. switching to a remote).
-  // Previously the check only ran once on mount, so a failed remote switch left the
-  // home route spinning forever waiting for path bootstrap that never arrives.
-  createEffect(() => {
-    server.key
-    setCheckMode("blocking")
-    setFailReason(undefined)
-  })
-
-  // performs repeated health check with a grace period for
-  // non-http connections, otherwise fails instantly
-  const [startupHealthCheck, healthCheckActions] = createResource(
-    () => (props.disableHealthCheck ? ("off" as const) : server.key),
-    (key) =>
-      key === "off"
-        ? Promise.resolve(true)
-        : Effect.gen(function* () {
-            const current = server.current
-            if (!current) return true
-            const { http, type } = current
-
-            while (true) {
-              // Short timeout so a slow/unreachable remote cannot freeze the splash.
-              const res = yield* Effect.promise(() =>
-                checkServerHealthRaw(http, fetcher, { timeoutMs: 3_000, retryCount: 1 }),
-              )
-              if (res.healthy) {
-                setFailReason(undefined)
-                return true
-              }
-              setFailReason({ unauthorized: res.unauthorized === true })
-              if (checkMode() === "background" || type === "http") return false
-            }
-          }).pipe(
-            Effect.timeoutOrElse({ duration: "6 seconds", orElse: () => Effect.succeed(false) }),
-            Effect.ensuring(Effect.sync(() => setCheckMode("background"))),
-            Effect.runPromise,
-          ),
-  )
-  const checking = createMemo(
-    () => checkMode() === "blocking" && ["unresolved", "pending"].includes(startupHealthCheck.state),
-  )
+  // Deferred login verifies health in the connect dialog; skip the startup gate so
+  // flipping connected never unmounts the router (which previously required a refresh).
   const [startup] = createResource(async () => {
     if (!props.startup) return true
     await props.startup.catch((error) => {
@@ -598,116 +555,17 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean; start
     })
     return true
   })
-  const startupChecking = createMemo(
-    () => startupHealthCheck.latest === true && ["unresolved", "pending"].includes(startup.state),
-  )
-  const loading = createMemo(() => checking() || startupChecking())
+  const loading = createMemo(() => ["unresolved", "pending"].includes(startup.state))
 
   return (
     <>
-      <Show when={!checking()}>
-        <Show
-          when={startupHealthCheck.latest}
-          fallback={
-            <ConnectionError
-              unauthorized={failReason()?.unauthorized === true}
-              onRetry={() => {
-                if (checkMode() === "background") void healthCheckActions.refetch()
-              }}
-              onServerSelected={(key) => {
-                setCheckMode("blocking")
-                // ConnectionGate has unmounted the router; update history before
-                // activating so remount does not resume the previous workspace URL.
-                if (typeof window !== "undefined" && window.location.pathname !== "/") {
-                  window.history.replaceState(window.history.state, "", "/")
-                }
-                server.setActive(key)
-              }}
-            />
-          }
-        >
-          {props.children}
-        </Show>
-      </Show>
+      {props.children}
       <Show when={loading()}>
         <div class="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-background-base">
           <Splash class="w-16 h-20 opacity-50 animate-pulse" />
         </div>
       </Show>
     </>
-  )
-}
-
-function ConnectionError(props: {
-  unauthorized?: boolean
-  onRetry?: () => void
-  onServerSelected?: (key: ServerConnection.Key) => void
-}) {
-  const language = useLanguage()
-  const server = useServer()
-  const platform = usePlatform()
-  const others = () => server.list.filter((s) => ServerConnection.key(s) !== server.key)
-  const local = () => server.list.find((s) => ServerConnection.local(s))
-  const name = createMemo(() => server.name || server.key)
-  const serverToken = "\u0000server\u0000"
-  const unreachable = createMemo(() => language.t("app.server.unreachable", { server: serverToken }).split(serverToken))
-
-  // Slow down automatic retries — a remote that returns 401 will never recover
-  // without credentials, and 1s polling feels like an endless "connecting" state.
-  const timer = setInterval(() => props.onRetry?.(), props.unauthorized ? 15_000 : 3_000)
-  onCleanup(() => clearInterval(timer))
-
-  const useLocal = async () => {
-    const conn = local()
-    if (!conn) return
-    await platform.setDefaultServer?.(null)
-    props.onServerSelected?.(ServerConnection.key(conn))
-  }
-
-  return (
-    <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base gap-6 p-6">
-      <div class="flex flex-col items-center max-w-md text-center">
-        <Splash class="w-12 h-15 mb-4" />
-        <p class="text-14-regular text-text-base">
-          {unreachable()[0]}
-          <span class="text-text-strong font-medium">{name()}</span>
-          {unreachable()[1]}
-        </p>
-        <p class="mt-1 text-12-regular text-text-weak">
-          {props.unauthorized ? language.t("app.server.unauthorized") : language.t("app.server.retrying")}
-        </p>
-      </div>
-      <Show when={local()}>
-        <button
-          type="button"
-          class="h-9 px-4 rounded-md bg-surface-base hover:bg-surface-raised-base-hover text-14-regular text-text-strong"
-          onClick={() => void useLocal()}
-        >
-          {language.t("app.server.useLocal")}
-        </button>
-      </Show>
-      <Show when={others().length > 0}>
-        <div class="flex flex-col gap-2 w-full max-w-sm">
-          <span class="text-12-regular text-text-base text-center">{language.t("app.server.otherServers")}</span>
-          <div class="flex flex-col gap-1 bg-surface-base rounded-lg p-2">
-            <For each={others()}>
-              {(conn) => {
-                const key = ServerConnection.key(conn)
-                return (
-                  <button
-                    type="button"
-                    class="flex items-center gap-3 w-full px-3 py-2 rounded-md hover:bg-surface-raised-base-hover transition-colors text-left"
-                    onClick={() => props.onServerSelected?.(key)}
-                  >
-                    <span class="text-14-regular text-text-strong truncate">{serverName(conn)}</span>
-                  </button>
-                )
-              }}
-            </For>
-          </div>
-        </div>
-      </Show>
-    </div>
   )
 }
 
@@ -748,30 +606,32 @@ export function AppInterface(props: {
       canonicalLocalServer={props.canonicalLocalServer}
       servers={props.servers}
     >
-      <GlobalProvider>
-        <SettingsProvider>
-          <ConnectionGate disableHealthCheck={props.disableHealthCheck} startup={props.startup}>
-            <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
-              <Dynamic
-                component={props.router ?? Router}
-                root={(routerProps) => (
-                  <TabsProvider>
-                    <NotificationProvider>
-                      <ServerShell>
-                        <Show when={useSettings().general.newLayoutDesigns()} fallback={routerProps.children}>
-                          <NewAppLayout serverScoped={props.serverScoped}>{routerProps.children}</NewAppLayout>
-                        </Show>
-                      </ServerShell>
-                    </NotificationProvider>
-                  </TabsProvider>
-                )}
-              >
-                <Routes serverScoped={props.serverScoped} />
-              </Dynamic>
-            </Show>
-          </ConnectionGate>
-        </SettingsProvider>
-      </GlobalProvider>
+      <ServerAuthProvider>
+        <GlobalProvider>
+          <SettingsProvider>
+            <ConnectionGate disableHealthCheck={props.disableHealthCheck} startup={props.startup}>
+              <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
+                <Dynamic
+                  component={props.router ?? Router}
+                  root={(routerProps) => (
+                    <TabsProvider>
+                      <NotificationProvider>
+                        <ServerShell>
+                          <Show when={useSettings().general.newLayoutDesigns()} fallback={routerProps.children}>
+                            <NewAppLayout serverScoped={props.serverScoped}>{routerProps.children}</NewAppLayout>
+                          </Show>
+                        </ServerShell>
+                      </NotificationProvider>
+                    </TabsProvider>
+                  )}
+                >
+                  <Routes serverScoped={props.serverScoped} />
+                </Dynamic>
+              </Show>
+            </ConnectionGate>
+          </SettingsProvider>
+        </GlobalProvider>
+      </ServerAuthProvider>
     </ServerProvider>
   )
 }

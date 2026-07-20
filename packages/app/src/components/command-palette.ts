@@ -9,7 +9,6 @@ import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useServerSDK, type ServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
-import { createSessionTabs } from "@/pages/session/helpers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { decode64 } from "@/utils/base64"
 
@@ -35,7 +34,6 @@ const COMMON_COMMAND_IDS = [
   "session.previous",
   "session.next",
   "terminal.toggle",
-  "review.toggle",
 ] as const
 
 export function uniqueCommandPaletteEntries(items: CommandPaletteEntry[]) {
@@ -58,15 +56,8 @@ export function createCommandPaletteFileEntry(path: string, category: string): C
 }
 
 export function createCommandPaletteFileOpener(onOpenFile?: (path: string) => void) {
-  const file = useFile()
-  const { tabs } = useSessionLayout()
-
   return (path: string) => {
-    const value = file.tab(path)
-    void tabs().open(value)
-    void file.load(path)
     onOpenFile?.(path)
-    tabs().setActive(value)
   }
 }
 
@@ -79,7 +70,7 @@ export function createCommandPaletteModel(props: { filesOnly?: () => boolean; on
   const navigate = useNavigate()
   const serverSDK = useServerSDK()()
   const serverSync = useServerSync()
-  const { params, tabs } = useSessionLayout()
+  const { params } = useSessionLayout()
   const openFile = createCommandPaletteFileOpener(props.onOpenFile)
   const state = { cleanup: undefined as (() => void) | void, committed: false }
   const filesOnly = () => props.filesOnly?.() ?? false
@@ -105,27 +96,7 @@ export function createCommandPaletteModel(props: { filesOnly?: () => boolean; on
     return sorted.map((option) => createCommandEntry(option, category))
   })
 
-  const tabState = createSessionTabs({
-    tabs,
-    pathFromTab: file.pathFromTab,
-    normalizeTab: (tab) => (tab.startsWith("file://") ? file.tab(tab) : tab),
-  })
-  const recentFileEntries = createMemo(() => {
-    const all = tabState.openedTabs()
-    const active = tabState.activeFileTab()
-    const order = active ? [active, ...all.filter((item) => item !== active)] : all
-    const seen = new Set<string>()
-    const category = language.t("palette.group.files")
-    return order
-      .map((item) => file.pathFromTab(item))
-      .filter((path): path is string => {
-        if (!path || seen.has(path)) return false
-        seen.add(path)
-        return true
-      })
-      .slice(0, ENTRY_LIMIT)
-      .map((path) => createCommandPaletteFileEntry(path, category))
-  })
+  const recentFileEntries = createMemo(() => [] as CommandPaletteEntry[])
   const rootFileEntries = createMemo(() => {
     const category = language.t("palette.group.files")
     return file.tree

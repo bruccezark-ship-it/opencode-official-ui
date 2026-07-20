@@ -14,6 +14,7 @@ import { Persist, persisted } from "@/utils/persist"
 import { playSoundById } from "@/utils/sound"
 import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
+import { useServerAuth } from "./server-auth"
 import { type DraftTab, useTabs } from "./tabs"
 import { requireServerKey } from "@/utils/session-route"
 import type { ServerScope } from "@/utils/server-scope"
@@ -117,6 +118,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     const [search] = useSearchParams<{ draftId?: string }>()
     const global = useGlobal()
     const server = useServer()
+    const auth = useServerAuth()
     const tabs = useTabs()
     const platform = usePlatform()
     const settings = useSettings()
@@ -162,9 +164,11 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       return root.state
     }
 
-    // Only preload the active server. Other servers start on ensureServerState()
-    // (e.g. home badges) so we do not open an SSE stream per listed server on boot.
+    // Only preload the active server after the user has connected. Other servers
+    // start on ensureServerState() (e.g. home badges) so we do not open an SSE
+    // stream per listed server on boot — or before deferred home login.
     createEffect(() => {
+      if (!auth.connected()) return
       ensure(activeServer())
     })
 
@@ -179,11 +183,36 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
 
     onCleanup(() => states.forEach((value) => value.dispose()))
 
-    const selected = () => ensure(activeServer())
+    const emptyNotifications: Notification[] = []
+    const emptyState = (): NotificationState => ({
+      ready: () => true,
+      session: {
+        all: () => emptyNotifications,
+        unseen: () => emptyNotifications,
+        unseenCount: () => 0,
+        unseenHasError: () => false,
+        markViewed: () => undefined,
+      },
+      project: {
+        all: () => emptyNotifications,
+        unseen: () => emptyNotifications,
+        unseenCount: () => 0,
+        unseenHasError: () => false,
+        markViewed: () => undefined,
+      },
+    })
+
+    const selected = () => {
+      if (!auth.connected()) return emptyState()
+      return ensure(activeServer())
+    }
 
     return {
       ready: () => selected().ready(),
-      ensureServerState: ensure,
+      ensureServerState: (key: ServerConnection.Key) => {
+        if (!auth.connected()) return emptyState()
+        return ensure(key)
+      },
       session: {
         all: (session: string) => selected().session.all(session),
         unseen: (session: string) => selected().session.unseen(session),

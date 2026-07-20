@@ -272,8 +272,6 @@ export namespace ServerConnection {
     type: "http"
     http: HttpBase
     authToken?: boolean
-    /** Absolute path to deploy CLI on THIS serve host (remote/local). */
-    deployCliScript?: string
   } & Base
 
   export type Sidecar = {
@@ -322,6 +320,10 @@ export namespace ServerConnection {
   export const builtin = (conn: Any) => conn.type === "sidecar" && conn.variant === "base"
   export const local = (conn?: Any) =>
     !!conn && (builtin(conn) || (conn.type === "http" && isLocalHost(conn.http.url) === "local"))
+
+  /** Fingerprint including credentials so auth updates recreate SDK contexts. */
+  export const fingerprint = (conn: Any) =>
+    `${conn.http.url}\0${conn.http.username ?? ""}\0${conn.http.password ?? ""}`
 }
 
 export function nextServerAfterRemoval(

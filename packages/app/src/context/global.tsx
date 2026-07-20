@@ -2,21 +2,24 @@ import { createSimpleContext } from "@opencode-ai/ui/context"
 import { createEffect, createMemo, createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createServerProjects, RECENTLY_CLOSED_DISPLAY_LIMIT, ServerConnection, useServer } from "./server"
+import { useServerAuth } from "./server-auth"
 import { pathKey } from "@/utils/path-key"
 import { useServerHealth } from "@/utils/server-health"
 import { createServerSdkContext } from "./server-sdk"
 import { createServerSyncContext } from "./server-sync"
 import { getOwner } from "solid-js/web"
-import { QueryClient } from "@tanstack/solid-query"
+import { QueryClient, useQueryClient } from "@tanstack/solid-query"
 import type { ServerScope } from "@/utils/server-scope"
 
 export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext({
   name: "Global",
   init: () => {
     const server = useServer()
+    const auth = useServerAuth()
+    const queryClient = useQueryClient()
     const serverHealth = useServerHealth(
       () => server.list,
-      () => true,
+      () => auth.connected(),
     )
     const [store, setStore] = createStore({
       settings: {
@@ -37,24 +40,40 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
 
     const serverCtxs = new Map<
       ServerConnection.Key,
-      { dispose: () => void; serverCtx: ReturnType<typeof createServerCtx> }
+      { dispose: () => void; fingerprint: string; serverCtx: ReturnType<typeof createServerCtx> }
     >()
 
     const owner = getOwner()
 
+    const disposeServerCtx = (key: ServerConnection.Key) => {
+      const existing = serverCtxs.get(key)
+      if (!existing) return
+      existing.dispose()
+      serverCtxs.delete(key)
+      const scope = server.scope(key)
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] === scope,
+      })
+    }
+
     const ensureServerCtx = (conn: ServerConnection.Any) => {
       const key = ServerConnection.key(conn)
+      const fingerprint = ServerConnection.fingerprint(conn)
       const existing = serverCtxs.get(key)
-      if (existing) return existing.serverCtx
+      if (existing) {
+        if (existing.fingerprint === fingerprint) return existing.serverCtx
+        disposeServerCtx(key)
+      }
       const root = createRoot((dispose) => {
         const serverCtx = createServerCtx(conn, server.scope(key), server.projects.forServer(key))
-        return { dispose, serverCtx }
+        return { dispose, fingerprint, serverCtx }
       }, owner as any)
       serverCtxs.set(key, root)
       return root.serverCtx
     }
 
     createMemo(() => {
+      if (!auth.connected()) return
       for (const conn of server.list) {
         ensureServerCtx(conn)
       }
@@ -63,9 +82,7 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
     createEffect(() => {
       for (const [key] of serverCtxs) {
         if (!server.list.find((conn) => ServerConnection.key(conn) === key)) {
-          const { dispose } = serverCtxs.get(key)!
-          dispose()
-          serverCtxs.delete(key)
+          disposeServerCtx(key)
         }
       }
     })
@@ -88,6 +105,12 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
       },
       ensureServerCtx(conn: ServerConnection.Any) {
         return ensureServerCtx(conn)
+      },
+      /** Drop cached SDK/sync roots so the next ensure picks up fresh credentials. */
+      invalidateServerContexts() {
+        for (const key of [...serverCtxs.keys()]) {
+          disposeServerCtx(key)
+        }
       },
     }
   },
