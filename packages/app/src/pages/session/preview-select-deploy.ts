@@ -1,6 +1,7 @@
 import type { DirectorySDK } from "@/context/sdk"
 import type { ProjectStructure } from "@/pages/session/preview-project"
 import {
+  astroLayoutPaths,
   nextAppLayoutPaths,
   nextPagesDocumentPaths,
   resolvePreviewSelectDeployStrategy,
@@ -120,12 +121,25 @@ export function previewSelectPickerNotLoadedError(): PreviewSelectErrorToast {
 
 export const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 export const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
-export const PREVIEW_SELECT_PICKER_VERSION = "12"
+export const PREVIEW_SELECT_PICKER_VERSION = "13"
 const PREVIEW_SELECT_SCRIPT_TAG = `<script src="${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>`
+/** Astro bundles/processes <script> unless is:inline — required for public/ picker scripts. */
+const PREVIEW_SELECT_ASTRO_SCRIPT_TAG = `<script is:inline src="${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>`
 
 type InjectionTarget = {
   path: string
   kind: "html" | "layout"
+}
+
+function isAstroInjectionTarget(path?: string, content?: string) {
+  if (path && /\.astro$/i.test(path)) return true
+  if (!content) return false
+  const trimmed = content.trimStart()
+  return trimmed.startsWith("---") || /<slot\b/i.test(content)
+}
+
+function previewSelectScriptTag(path?: string, content?: string) {
+  return isAstroInjectionTarget(path, content) ? PREVIEW_SELECT_ASTRO_SCRIPT_TAG : PREVIEW_SELECT_SCRIPT_TAG
 }
 
 function normalizeRelativePath(path: string) {
@@ -286,9 +300,11 @@ function extraInjectionTargetsFromRootFiles(structure: ProjectStructure): Inject
     const kind =
       lower.endsWith(".html") || lower.endsWith(".htm")
         ? ("html" as const)
-        : lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".js")
+        : lower.endsWith(".astro")
           ? ("layout" as const)
-          : undefined
+          : lower.endsWith(".tsx") || lower.endsWith(".jsx") || lower.endsWith(".js")
+            ? ("layout" as const)
+            : undefined
     if (!kind) continue
 
     for (const path of [joinPath(root, file), file]) {
@@ -336,6 +352,7 @@ export function listInjectionTargets(structure: ProjectStructure): InjectionTarg
     joinPath(root, "src/pages/_document.tsx"),
     joinPath(root, "src/pages/_document.jsx"),
     joinPath(root, "index.htm"),
+    ...astroLayoutPaths(structure),
   ]
 
   const seen = new Set<string>()
@@ -370,11 +387,11 @@ function stripPickerScriptTag(content: string) {
   )
 }
 
-export function injectPickerTag(content: string, kind: InjectionTarget["kind"]) {
-  if (entryHasCurrentPickerMarker(content)) return content
+export function injectPickerTag(content: string, kind: InjectionTarget["kind"], path?: string) {
+  if (entryHasCurrentPickerMarker(content, path)) return content
 
   const base = stripPickerScriptTag(content)
-  const tag = PREVIEW_SELECT_SCRIPT_TAG
+  const tag = previewSelectScriptTag(path, base)
 
   if (kind === "html") {
     if (base.includes("</body>")) return base.replace("</body>", `  ${tag}\n</body>`)
@@ -385,6 +402,11 @@ export function injectPickerTag(content: string, kind: InjectionTarget["kind"]) 
   if (base.includes("</body>")) return base.replace("</body>", `      ${tag}\n      </body>`)
   if (base.includes("{children}")) return base.replace("{children}", `{children}\n        ${tag}`)
   if (base.includes("</Head>")) return base.replace("</Head>", `      ${tag}\n      </Head>`)
+  // Astro layouts typically use <slot /> instead of {children}.
+  if (/<slot\b/i.test(base)) {
+    return base.replace(/<slot\b[^>]*\/?\s*>/i, (match) => `${tag}\n${match}`)
+  }
+  if (base.includes("</html>")) return base.replace("</html>", `  ${tag}\n</html>`)
   return `${base}\n${tag}\n`
 }
 
@@ -411,11 +433,16 @@ export async function loadPreviewSelectPickerScript() {
 }
 
 
-function entryHasCurrentPickerMarker(content: string) {
-  return (
-    content.includes(PREVIEW_SELECT_SCRIPT_MARKER) &&
-    content.includes(`${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}`)
-  )
+function entryHasCurrentPickerMarker(content: string, path?: string) {
+  if (
+    !content.includes(PREVIEW_SELECT_SCRIPT_MARKER) ||
+    !content.includes(`${PREVIEW_SELECT_SCRIPT_URL}?v=${PREVIEW_SELECT_PICKER_VERSION}`)
+  ) {
+    return false
+  }
+  // Astro public scripts must keep is:inline or the picker never runs in the browser.
+  if (isAstroInjectionTarget(path, content) && !/\bis:inline\b/.test(content)) return false
+  return true
 }
 
 export async function isPreviewSelectFilesReady(input: {
@@ -451,7 +478,7 @@ export async function isPreviewSelectFilesReady(input: {
       strategy: "fallback",
       worktreeScoped: input.worktreeScoped,
     })
-    if (injection) return entryHasCurrentPickerMarker(injection.content)
+    if (injection) return entryHasCurrentPickerMarker(injection.content, injection.path)
     return plugin.includes("opencodePreviewLocInject") || plugin.includes(PREVIEW_SELECT_VITE_PLUGIN_MARKER)
   }
 
@@ -463,7 +490,7 @@ export async function isPreviewSelectFilesReady(input: {
   })
   if (!injection) return false
 
-  return entryHasCurrentPickerMarker(injection.content)
+  return entryHasCurrentPickerMarker(injection.content, injection.path)
 }
 
 /** True when written files include vite.config or the preview-select vite plugin. */
@@ -572,6 +599,13 @@ export async function resolveInjectionTarget(input: {
     if (entry) return entry
   }
 
+  if (strategy === "astro") {
+    const entry = await tryTargets(
+      astroLayoutPaths(input.structure).map((path) => ({ path, kind: "layout" as const })),
+    )
+    if (entry) return entry
+  }
+
   // fallback / vite-plugin dual-inject / strategy-specific miss → scan common HTML & layout entries
   return tryTargets(listFallbackInjectionTargets(input.structure))
 }
@@ -622,13 +656,15 @@ async function collectPreviewSelectDeployFiles(input: {
       root ? `packagePath=${root}` : "packagePath=(root)",
       `rootDir=${structureRootDirLabel(input.structure)}`,
       worktreeScoped ? "worktreeScoped" : "sdkScoped",
-      "searched index.html/public/index.html/src/index.html/app layout",
+      input.strategy === "astro"
+        ? "searched src/layouts/*.astro / src/pages/index.astro"
+        : "searched index.html/public/index.html/src/index.html/app layout",
     ].join("; ")
     return { ok: false as const, reason: "missing-entry" as const, message: hint }
   }
 
   if (injection) {
-    const nextEntry = injectPickerTag(injection.content, injection.kind)
+    const nextEntry = injectPickerTag(injection.content, injection.kind, injection.path)
     if (nextEntry !== injection.content) {
       files[injection.path] = nextEntry
     }

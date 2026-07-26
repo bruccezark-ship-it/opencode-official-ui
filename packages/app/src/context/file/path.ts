@@ -116,15 +116,17 @@ export function createPathHelpers(scope: () => string) {
       canonPath.startsWith(canonRoot) &&
       (canonRoot.endsWith("/") || canonPath === canonRoot || canonPath[canonRoot.length] === "/")
     ) {
-      // Slice from original path to preserve native separators
-      path = path.slice(root.length)
+      // Slice using canon lengths so mixed separators still strip correctly.
+      path = path.replace(/\\/g, "/").slice(canonRoot.length)
+    } else {
+      path = path.replace(/\\/g, "/")
     }
 
-    if (path.startsWith("./") || path.startsWith(".\\")) {
+    if (path.startsWith("./")) {
       path = path.slice(2)
     }
 
-    if (path.startsWith("/") || path.startsWith("\\")) {
+    if (path.startsWith("/")) {
       path = path.slice(1)
     }
     return path

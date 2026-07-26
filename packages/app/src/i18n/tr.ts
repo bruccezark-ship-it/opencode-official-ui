@@ -269,7 +269,7 @@ export const dict = {
 
   "prompt.popover.emptyResults": "Eşleşen sonuç yok",
   "prompt.popover.emptyCommands": "Eşleşen komut yok",
-  "prompt.dropzone.label": "Resimleri, PDF'leri veya metin dosyalarını buraya bırakın",
+  "prompt.dropzone.label": "Resimleri, PDF'leri, arşivleri veya metin dosyalarını buraya bırakın",
   "prompt.dropzone.file.label": "@bahsetmek için dosyayı bırakın",
   "prompt.slash.badge.custom": "özel",
   "prompt.slash.badge.skill": "beceri",
@@ -284,7 +284,7 @@ export const dict = {
   "prompt.action.stop": "Durdur",
 
   "prompt.toast.pasteUnsupported.title": "Desteklenmeyen ek",
-  "prompt.toast.pasteUnsupported.description": "Buraya yalnızca resimler, PDF'ler veya metin dosyaları eklenebilir.",
+  "prompt.toast.pasteUnsupported.description": "Buraya yalnızca resimler, PDF'ler, arşivler veya metin dosyaları eklenebilir.",
   "prompt.toast.modelAgentRequired.title": "Bir ajan ve model seçin",
   "prompt.toast.modelAgentRequired.description": "Komut göndermeden önce bir ajan ve model seçin.",
   "prompt.toast.worktreeCreateFailed.title": "Çalışma ağacı oluşturulamadı",
@@ -331,17 +331,6 @@ export const dict = {
   "dialog.server.add.namePlaceholder": "Localhost",
   "dialog.server.add.username": "Kullanıcı adı (isteğe bağlı)",
   "dialog.server.add.password": "Şifre (isteğe bağlı)",
-  "dialog.server.connect.title": "Connect to server",
-  "dialog.server.connect.description": "Enter the OpenCode server address to continue.",
-  "dialog.server.login.title": "Server login",
-  "dialog.server.login.description": "This server requires authentication. Sign in to {{server}}.",
-  "dialog.server.login.username": "Username",
-  "dialog.server.login.password": "Password",
-  "dialog.server.login.passwordRequired": "Password is required",
-  "dialog.server.login.error": "Invalid username or password",
-  "dialog.server.login.button": "Sign in",
-  "dialog.server.login.showPassword": "Show password",
-  "dialog.server.login.hidePassword": "Hide password",
   "dialog.server.edit.title": "Sunucuyu düzenle",
   "dialog.server.default.title": "Varsayılan sunucu",
   "dialog.server.default.description":
@@ -636,7 +625,8 @@ export const dict = {
   "sidebar.project.viewAllSessions": "Tüm oturumları görüntüle",
   "sidebar.project.clearNotifications": "Bildirimleri temizle",
 
-  "app.name.desktop": "OpenCode Masaüstü",
+  "app.name": "尚网",
+  "app.name.desktop": "尚网",
 
   "settings.section.desktop": "Masaüstü",
   "settings.section.server": "Sunucu",

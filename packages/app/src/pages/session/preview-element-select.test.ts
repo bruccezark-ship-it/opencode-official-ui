@@ -472,6 +472,92 @@ describe("preview select deploy", () => {
     expect(strategy).toBe("next-app")
   })
 
+  test("resolvePreviewSelectDeployStrategy detects astro layouts", async () => {
+    const strategy = await resolvePreviewSelectDeployStrategy({
+      structure: {
+        kind: "node",
+        rootDir: "",
+        rootFiles: ["package.json", "astro.config.mjs"],
+        workspaceRootFiles: [],
+        packageJson: { scripts: { dev: "astro dev" }, dependencies: { astro: "5.0.0" } },
+        workspacePackageJson: null,
+        viteConfig: "export default { server: { port: 4321 } }",
+        workspaceRootDir: "",
+        packagePath: "",
+      },
+      readFile: async (path) =>
+        path.includes("src/layouts/Layout.astro") ? "<html><body><slot /></body></html>" : undefined,
+    })
+    expect(strategy).toBe("astro")
+  })
+
+  test("resolvePreviewSelectDeployStrategy prefers astro over vite-plugin when vite is transitive", async () => {
+    const strategy = await resolvePreviewSelectDeployStrategy({
+      structure: {
+        kind: "node",
+        rootDir: "",
+        rootFiles: ["package.json", "astro.config.mjs"],
+        workspaceRootFiles: [],
+        packageJson: {
+          scripts: { dev: "astro dev" },
+          dependencies: { astro: "5.0.0" },
+          devDependencies: { vite: "6.0.0" },
+        },
+        workspacePackageJson: null,
+        viteConfig: null,
+        workspaceRootDir: "",
+        packagePath: "",
+      },
+      readFile: async () => undefined,
+    })
+    expect(strategy).toBe("astro")
+  })
+
+  test("injectPickerTag supports Astro slot layouts", () => {
+    const withBody = `<html><body>\n  <header />\n  <slot />\n</body></html>`
+    const bodyInjected = injectPickerTag(withBody, "layout", "src/layouts/Layout.astro")
+    expect(bodyInjected).toContain("data-opencode-preview-select")
+    expect(bodyInjected).toContain("is:inline")
+    expect(bodyInjected.indexOf("data-opencode-preview-select")).toBeLessThan(bodyInjected.indexOf("</body>"))
+
+    const slotOnly = `---\nconst title = "Home"\n---\n<header /><main><slot /></main>`
+    const slotInjected = injectPickerTag(slotOnly, "layout", "src/layouts/Layout.astro")
+    expect(slotInjected).toContain("data-opencode-preview-select")
+    expect(slotInjected).toContain("is:inline")
+    expect(slotInjected).toContain("<slot />")
+    expect(slotInjected.indexOf("data-opencode-preview-select")).toBeLessThan(slotInjected.indexOf("<slot />"))
+  })
+
+  test("injectPickerTag upgrades Astro tags missing is:inline", () => {
+    const stale =
+      '<html><body><slot /><script src="/__opencode_preview_select__.js?v=13" data-opencode-preview-select defer></script></body></html>'
+    const upgraded = injectPickerTag(stale, "layout", "src/layouts/Layout.astro")
+    expect(upgraded).toContain("is:inline")
+    expect(upgraded.match(/data-opencode-preview-select/g)?.length).toBe(1)
+  })
+
+  test("resolveInjectionTarget finds Astro layout for astro strategy", async () => {
+    const structure = {
+      kind: "node" as const,
+      rootDir: "",
+      rootFiles: ["package.json", "astro.config.mjs"],
+      workspaceRootFiles: [],
+      packageJson: { scripts: { dev: "astro dev" }, dependencies: { astro: "5.0.0" } },
+      workspacePackageJson: null,
+      viteConfig: null,
+      workspaceRootDir: "",
+      packagePath: "",
+    }
+    const entry = await resolveInjectionTarget({
+      structure,
+      strategy: "astro",
+      readFile: async (path) =>
+        path === "src/layouts/Layout.astro" ? "<html><body><slot /></body></html>" : undefined,
+    })
+    expect(entry?.path).toBe("src/layouts/Layout.astro")
+    expect(entry?.kind).toBe("layout")
+  })
+
   test("resolvePreviewSelectDeployStrategy uses vite-plugin for vite projects when server is stopped", async () => {
     const strategy = await resolvePreviewSelectDeployStrategy({
       structure: {
@@ -524,13 +610,13 @@ describe("preview select deploy", () => {
 
   test("injectPickerTag re-injects after agent removes the script", () => {
     const original =
-      '<html><body><div class="hero"></div><script src="/__opencode_preview_select__.js?v=12" data-opencode-preview-select defer></script></body></html>'
+      '<html><body><div class="hero"></div><script src="/__opencode_preview_select__.js?v=13" data-opencode-preview-select defer></script></body></html>'
     const edited = '<html><body><div class="hero"></div></body></html>'
 
     expect(injectPickerTag(original, "html")).toBe(original)
     const reinjected = injectPickerTag(edited, "html")
     expect(reinjected).toContain(PREVIEW_SELECT_SCRIPT_MARKER)
-    expect(reinjected).toContain("/__opencode_preview_select__.js?v=12")
+    expect(reinjected).toContain("/__opencode_preview_select__.js?v=13")
     expect(reinjected).toContain('<div class="hero"></div>')
   })
 
@@ -539,7 +625,7 @@ describe("preview select deploy", () => {
       '<html><body><script src="/__opencode_preview_select__.js?v=11" data-opencode-preview-select defer></script></body></html>'
     const upgraded = injectPickerTag(stale, "html")
 
-    expect(upgraded).toContain("/__opencode_preview_select__.js?v=12")
+    expect(upgraded).toContain("/__opencode_preview_select__.js?v=13")
     expect(upgraded).not.toContain("?v=11")
     expect(upgraded.match(/data-opencode-preview-select/g)?.length).toBe(1)
   })
@@ -674,10 +760,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "packages/app/public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "12"'
+          return 'var PICKER_VERSION = "13"'
         }
         if (path === "packages/app/index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=13" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -704,10 +790,10 @@ describe("preview select deploy", () => {
       strategy: "fallback",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "12"'
+          return 'var PICKER_VERSION = "13"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=13" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },
@@ -794,10 +880,10 @@ describe("preview select deploy", () => {
       strategy: "static",
       readFile: async (path) => {
         if (path === "public/__opencode_preview_select__.js") {
-          return 'var PICKER_VERSION = "12"'
+          return 'var PICKER_VERSION = "13"'
         }
         if (path === "index.html") {
-          return `<html><body><script src="/__opencode_preview_select__.js?v=12" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
+          return `<html><body><script src="/__opencode_preview_select__.js?v=13" ${PREVIEW_SELECT_SCRIPT_MARKER} defer></script></body></html>`
         }
         return undefined
       },

@@ -64,6 +64,7 @@ import {
   SESSION_PANEL_MIN,
   WorkspacePreviewPanel,
 } from "@/pages/session/workspace-preview-panel"
+import { WorkspaceTitlebarControls, syncSessionWorkspaceLeft } from "@/pages/session/workspace-titlebar-controls"
 import { ResizeHandle } from "@opencode-ai/ui/resize-handle"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
@@ -611,6 +612,7 @@ export default function Page() {
   let inputRef!: HTMLDivElement
   let promptDock: HTMLDivElement | undefined
   let splitRef: HTMLDivElement | undefined
+  let workspacePanelRef: HTMLDivElement | undefined
   const [composerInset, setComposerInset] = createSignal(0)
   const [splitWidth, setSplitWidth] = createSignal(0)
   let dockHeight = 0
@@ -1219,6 +1221,25 @@ export default function Page() {
     },
   )
 
+  const syncWorkspaceTitlebar = () => {
+    const el = workspacePanelRef
+    if (!el || !isDesktop()) {
+      document.documentElement.style.removeProperty("--session-workspace-left")
+      return
+    }
+    syncSessionWorkspaceLeft(Math.round(el.getBoundingClientRect().left))
+  }
+
+  createResizeObserver(() => workspacePanelRef, syncWorkspaceTitlebar)
+  createEffect(() => {
+    sessionPanelWidth()
+    settings.general.newLayoutDesigns()
+    queueMicrotask(syncWorkspaceTitlebar)
+  })
+  onCleanup(() => {
+    document.documentElement.style.removeProperty("--session-workspace-left")
+  })
+
   const sessionPanelWidth = createMemo(() => {
     const preferred = layout.session.width()
     const total = splitWidth()
@@ -1417,6 +1438,7 @@ export default function Page() {
 
   return (
     <SessionRouteFrame>
+      <WorkspaceTitlebarControls />
       <div
         class="flex-1 min-h-0 flex flex-col"
         classList={{
@@ -1466,7 +1488,12 @@ export default function Page() {
               </div>
             </Show>
           </div>
-          <WorkspacePreviewPanel />
+          <div
+            ref={workspacePanelRef}
+            class="relative flex min-h-0 h-full min-w-0 flex-1"
+          >
+            <WorkspacePreviewPanel />
+          </div>
         </div>
       </div>
     </SessionRouteFrame>

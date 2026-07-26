@@ -8,6 +8,7 @@ import {
 import {
   parsePackageJson,
   type PackageJson,
+  ASTRO_CONFIG_CANDIDATES,
   VITE_CONFIG_CANDIDATES,
 } from "@/pages/session/preview-url"
 
@@ -164,6 +165,16 @@ async function snapshotDirectory(
     if (content) {
       viteConfig = content
       break
+    }
+  }
+  if (!viteConfig) {
+    for (const name of ASTRO_CONFIG_CANDIDATES) {
+      const content = await readOptionalFile(read, joinPath(rootDir, name))
+      if (content) {
+        // Astro server.port lives in the same shape as Vite; reuse for port extraction.
+        viteConfig = content
+        break
+      }
     }
   }
 

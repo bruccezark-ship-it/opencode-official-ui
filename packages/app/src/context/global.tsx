@@ -2,8 +2,7 @@ import { createSimpleContext } from "@opencode-ai/ui/context"
 import { createEffect, createMemo, createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createServerProjects, RECENTLY_CLOSED_DISPLAY_LIMIT, ServerConnection, useServer } from "./server"
-import { useServerAuth } from "./server-auth"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
 import { useServerHealth } from "@/utils/server-health"
 import { createServerSdkContext } from "./server-sdk"
 import { createServerSyncContext } from "./server-sync"
@@ -15,11 +14,12 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
   name: "Global",
   init: () => {
     const server = useServer()
-    const auth = useServerAuth()
     const queryClient = useQueryClient()
+    // Always probe health like shangwang_ui — do not gate on ServerAuth, or providers
+    // stay empty until a manual connect even when serve is already healthy.
     const serverHealth = useServerHealth(
       () => server.list,
-      () => auth.connected(),
+      () => true,
     )
     const [store, setStore] = createStore({
       settings: {
@@ -72,8 +72,9 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
       return root.serverCtx
     }
 
+    // Eagerly warm SDK/sync for every known server so /provider is fetched before
+    // the home model dialog / settings providers tab open (same as shangwang_ui).
     createMemo(() => {
-      if (!auth.connected()) return
       for (const conn of server.list) {
         ensureServerCtx(conn)
       }
@@ -158,6 +159,7 @@ function createServerCtx(
    * Home / sidebar list = server project.list() minus records the user deleted
    * from the catalogue (forget), plus any locally opened paths not yet in that list.
    * Closing a project only affects "recently closed"; it does not hide catalogue rows.
+   * Filesystem roots (`/`, `C:\`, …) and the server "global" project are never shown.
    */
   const projectsList = createMemo(() => {
     const opened = projects.list()
@@ -167,6 +169,7 @@ function createServerCtx(
 
     for (const project of sync.data.project) {
       if (!project?.worktree) continue
+      if (project.id === "global" || isFilesystemRootWorktree(project.worktree)) continue
       const key = pathKey(project.worktree)
       if (seen.has(key) || deleted.has(key)) continue
       seen.add(key)
@@ -176,7 +179,7 @@ function createServerCtx(
 
     for (const item of opened) {
       const key = pathKey(item.worktree)
-      if (seen.has(key) || deleted.has(key)) continue
+      if (seen.has(key) || deleted.has(key) || isFilesystemRootWorktree(item.worktree)) continue
       seen.add(key)
       entries.push(item)
     }

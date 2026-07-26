@@ -267,7 +267,7 @@ export const dict = {
 
   "prompt.popover.emptyResults": "Ingen matchende resultater",
   "prompt.popover.emptyCommands": "Ingen matchende kommandoer",
-  "prompt.dropzone.label": "Slipp bilder, PDF-er eller tekstfiler her",
+  "prompt.dropzone.label": "Slipp bilder, PDF-er, arkiver eller tekstfiler her",
   "prompt.dropzone.file.label": "Slipp for å @nevne fil",
   "prompt.slash.badge.custom": "egendefinert",
   "prompt.slash.badge.skill": "skill",
@@ -282,7 +282,7 @@ export const dict = {
   "prompt.action.stop": "Stopp",
 
   "prompt.toast.pasteUnsupported.title": "Ikke støttet vedlegg",
-  "prompt.toast.pasteUnsupported.description": "Kun bilder, PDF-er eller tekstfiler kan legges ved her.",
+  "prompt.toast.pasteUnsupported.description": "Kun bilder, PDF-er, arkiver eller tekstfiler kan legges ved her.",
   "prompt.toast.modelAgentRequired.title": "Velg en agent og modell",
   "prompt.toast.modelAgentRequired.description": "Velg en agent og modell før du sender en forespørsel.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke opprette worktree",
@@ -329,17 +329,6 @@ export const dict = {
   "dialog.server.add.namePlaceholder": "Localhost",
   "dialog.server.add.username": "Brukernavn (valgfritt)",
   "dialog.server.add.password": "Passord (valgfritt)",
-  "dialog.server.connect.title": "Connect to server",
-  "dialog.server.connect.description": "Enter the OpenCode server address to continue.",
-  "dialog.server.login.title": "Server login",
-  "dialog.server.login.description": "This server requires authentication. Sign in to {{server}}.",
-  "dialog.server.login.username": "Username",
-  "dialog.server.login.password": "Password",
-  "dialog.server.login.passwordRequired": "Password is required",
-  "dialog.server.login.error": "Invalid username or password",
-  "dialog.server.login.button": "Sign in",
-  "dialog.server.login.showPassword": "Show password",
-  "dialog.server.login.hidePassword": "Hide password",
   "dialog.server.edit.title": "Rediger server",
   "dialog.server.default.title": "Standardserver",
   "dialog.server.default.description":
@@ -633,7 +622,8 @@ export const dict = {
   "sidebar.project.viewAllSessions": "Vis alle sesjoner",
   "sidebar.project.clearNotifications": "Fjern varsler",
 
-  "app.name.desktop": "OpenCode Desktop",
+  "app.name": "尚网",
+  "app.name.desktop": "尚网",
 
   "settings.section.desktop": "Skrivebord",
   "settings.section.server": "Server",

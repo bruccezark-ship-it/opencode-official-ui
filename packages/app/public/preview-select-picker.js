@@ -9,7 +9,7 @@
   var LOC_ATTR = "data-opencode-loc"
   var PING = "preview-select-ping"
   var READY = "preview-select-ready"
-  var PICKER_VERSION = "12"
+  var PICKER_VERSION = "13"
 
   var active = false
   var pickFromLayers = false

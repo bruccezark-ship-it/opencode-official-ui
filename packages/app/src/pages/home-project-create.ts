@@ -1,9 +1,10 @@
 import { getFilename } from "@opencode-ai/core/util/path"
 import type { OpencodeClient, Project } from "@opencode-ai/sdk/v2/client"
 import type { LocalProject } from "@/context/layout"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
 
-const PROJECTS_FOLDER = "opencode-projects"
+/** Default relative path under $HOME for homepage new projects / GitHub clones. */
+export const DEFAULT_PROJECTS_FOLDER = "opencode-projects"
 
 export function isHomeRoute(pathname: string) {
   return pathname === "/" || pathname === ""
@@ -19,29 +20,51 @@ function joinPath(base: string, segment: string) {
   return `${trimmed}${sep}${segment}`
 }
 
-function homeProjectsRoot(homedir: string) {
-  return pathKey(joinPath(homedir, PROJECTS_FOLDER))
+/** Normalize a user-configured path relative to $HOME (e.g. `pnpm_workspace/packages`). */
+export function normalizeProjectsFolder(value?: string) {
+  const cleaned = (value ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\/+/g, "/")
+  if (!cleaned) return DEFAULT_PROJECTS_FOLDER
+  if (cleaned.includes("..") || cleaned.startsWith("/") || /^[a-zA-Z]:/.test(cleaned)) {
+    return DEFAULT_PROJECTS_FOLDER
+  }
+  return cleaned
 }
 
-function isHomeProjectsPath(worktree: string, homedir: string) {
-  const root = homeProjectsRoot(homedir)
+export function homeProjectsParent(homedir: string, projectsFolder?: string) {
+  let result = homedir.replace(/[\\/]+$/, "")
+  for (const segment of normalizeProjectsFolder(projectsFolder).split("/")) {
+    if (!segment) continue
+    result = joinPath(result, segment)
+  }
+  return result
+}
+
+function homeProjectsRoot(homedir: string, projectsFolder?: string) {
+  return pathKey(homeProjectsParent(homedir, projectsFolder))
+}
+
+function isHomeProjectsPath(worktree: string, homedir: string, projectsFolder?: string) {
+  const root = homeProjectsRoot(homedir, projectsFolder)
   const key = pathKey(worktree)
   return key === root || key.startsWith(`${root}/`)
 }
 
-export function isDeletableHomeProjectPath(worktree: string, homedir: string) {
+export function isDeletableHomeProjectPath(worktree: string, homedir: string, projectsFolder?: string) {
   if (!worktree || !homedir) return false
-  const root = homeProjectsRoot(homedir)
+  const root = homeProjectsRoot(homedir, projectsFolder)
   const key = pathKey(worktree)
   return key !== root && key.startsWith(`${root}/`)
 }
 
-function isUsablePtyContext(worktree: string, homedir: string) {
+function isUsablePtyContext(worktree: string, homedir: string, projectsFolder?: string) {
   if (!worktree) return false
   if (pathKey(worktree) === pathKey(homedir)) return false
-  if (worktree === "/") return false
-  if (/^[A-Za-z]:[\\/]?$/.test(worktree)) return false
-  if (isHomeProjectsPath(worktree, homedir)) return false
+  if (isFilesystemRootWorktree(worktree)) return false
+  if (isHomeProjectsPath(worktree, homedir, projectsFolder)) return false
   return true
 }
 
@@ -68,27 +91,111 @@ export function resolvePtyContextDirectory(
   projects: LocalProject[],
   homedir: string,
   serverProjects: Project[] = [],
+  projectsFolder?: string,
 ) {
-  return resolvePtyContextDirectories(projects, homedir, serverProjects)[0]
+  return resolvePtyContextDirectories(projects, homedir, serverProjects, projectsFolder)[0]
 }
 
 export function resolvePtyContextDirectories(
   projects: LocalProject[],
   homedir: string,
   serverProjects: Project[] = [],
+  projectsFolder?: string,
 ) {
   return ptyContextCandidates(projects, serverProjects).filter((worktree) =>
-    isUsablePtyContext(worktree, homedir),
+    isUsablePtyContext(worktree, homedir, projectsFolder),
   )
 }
 
+/** Short English adjective/noun pairs for homepage auto-project folders. */
+const ENGLISH_ADJECTIVES = [
+  "amber",
+  "brave",
+  "bright",
+  "calm",
+  "clear",
+  "clever",
+  "cosmic",
+  "crisp",
+  "eager",
+  "fresh",
+  "gentle",
+  "golden",
+  "happy",
+  "keen",
+  "kind",
+  "lively",
+  "lucky",
+  "mighty",
+  "noble",
+  "quick",
+  "quiet",
+  "rapid",
+  "sharp",
+  "silent",
+  "smart",
+  "swift",
+  "tidy",
+  "vivid",
+  "warm",
+  "witty",
+] as const
+
+const ENGLISH_NOUNS = [
+  "badger",
+  "beacon",
+  "cedar",
+  "comet",
+  "coral",
+  "crane",
+  "falcon",
+  "forest",
+  "harbor",
+  "hawk",
+  "island",
+  "maple",
+  "meadow",
+  "nova",
+  "orbit",
+  "otter",
+  "pine",
+  "prism",
+  "quill",
+  "ridge",
+  "river",
+  "rocket",
+  "sparrow",
+  "stone",
+  "tiger",
+  "valley",
+  "wave",
+  "willow",
+  "wizard",
+  "wolf",
+] as const
+
+/** Random `adjective-noun` directory name (ASCII only). */
+export function randomEnglishProjectName() {
+  const adjective = ENGLISH_ADJECTIVES[Math.floor(Math.random() * ENGLISH_ADJECTIVES.length)]!
+  const noun = ENGLISH_NOUNS[Math.floor(Math.random() * ENGLISH_NOUNS.length)]!
+  return `${adjective}-${noun}`
+}
+
+/**
+ * Homepage project folders must be ASCII English.
+ * Latin prompt words become `kebab-case`; non-English / empty input → random English name.
+ */
 export function slugifyHomeProjectName(text: string) {
-  const trimmed = text.trim().slice(0, 48)
-  const slug = trimmed
+  const slug = text
+    .trim()
+    .slice(0, 64)
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/-{2,}/g, "-")
     .replace(/^-+|-+$/g, "")
-  return slug || `project-${Date.now()}`
+    .slice(0, 48)
+  if (slug && /[a-z]/.test(slug)) return slug
+  return randomEnglishProjectName()
 }
 
 function collectUsedWorktrees(projects: LocalProject[], serverProjects: Project[]) {
@@ -136,9 +243,34 @@ function windowsRemoveArgs(directory: string) {
   ]
 }
 
+const PTY_POLL_INTERVAL_MS = 100
+const PTY_MAX_WAIT_MS = 30_000
+const PTY_MISSING_GRACE_MS = 400
+
+function resolveNodeRuntime() {
+  return import.meta.env.VITE_DEPLOY_NODE_RUNTIME?.trim() || "node"
+}
+
+async function waitForPtyExit(client: OpencodeClient, ptyID: string, directory: string) {
+  const started = Date.now()
+  while (Date.now() - started < PTY_MAX_WAIT_MS) {
+    const response = await client.pty.get({ ptyID, directory }).catch(() => undefined)
+    const info = response?.data
+    if (!info) {
+      if (Date.now() - started >= PTY_MISSING_GRACE_MS) return { exitCode: 0 as number | undefined }
+    } else if (info.status === "exited") {
+      return { exitCode: info.exitCode ?? 0 }
+    }
+    await new Promise((resolve) => setTimeout(resolve, PTY_POLL_INTERVAL_MS))
+  }
+  await client.pty.remove({ ptyID, directory }).catch(() => undefined)
+  return { exitCode: undefined }
+}
+
 async function runPty(
   client: OpencodeClient,
   ptyContextDirectory: string,
+  command: string,
   args: string[],
   title: string,
 ) {
@@ -146,7 +278,7 @@ async function runPty(
     .create({
       directory: ptyContextDirectory,
       cwd: ptyContextDirectory,
-      command: isWindowsPath(ptyContextDirectory) ? "cmd.exe" : "sh",
+      command,
       args,
       title,
     })
@@ -156,9 +288,9 @@ async function runPty(
   const ptyID = created?.id
   if (!ptyID) return false
 
-  await new Promise((resolve) => setTimeout(resolve, 800))
+  const exit = await waitForPtyExit(client, ptyID, ptyContextDirectory)
   await client.pty.remove({ ptyID, directory: ptyContextDirectory }).catch(() => undefined)
-  return true
+  return exit.exitCode === 0 || exit.exitCode === undefined
 }
 
 async function mkdirDirectory(
@@ -167,12 +299,23 @@ async function mkdirDirectory(
   directory: string,
 ) {
   const win = isWindowsPath(directory)
+  const nodeArgs = [
+    "-e",
+    `require("fs").mkdirSync(${JSON.stringify(directory)},{recursive:true})`,
+  ]
+  const shellCommand = win ? "cmd.exe" : "sh"
   const primaryArgs = win
     ? windowsMkdirArgs(directory)
     : ["-c", `mkdir -p "${directory}"`]
 
   for (const ptyContextDirectory of ptyContextDirectories) {
-    if (await runPty(client, ptyContextDirectory, primaryArgs, "create-project")) return directory
+    if (await runPty(client, ptyContextDirectory, resolveNodeRuntime(), nodeArgs, "create-project")) {
+      return directory
+    }
+
+    if (await runPty(client, ptyContextDirectory, shellCommand, primaryArgs, "create-project-shell")) {
+      return directory
+    }
 
     if (!win) continue
 
@@ -183,8 +326,23 @@ async function mkdirDirectory(
       "/c",
       `mkdir "${parent}" 2>nul & mkdir "${directory}"`,
     ]
-    if (await runPty(client, ptyContextDirectory, fallback, "create-project-fallback")) return directory
+    if (await runPty(client, ptyContextDirectory, shellCommand, fallback, "create-project-fallback")) {
+      return directory
+    }
   }
+}
+
+/** Prefer existing project worktrees; fall back to $HOME so homepage can create the first project. */
+export function resolveCreatePtyContextDirectories(
+  projects: LocalProject[],
+  homedir: string,
+  serverProjects: Project[],
+  projectsFolder?: string,
+) {
+  const candidates = resolvePtyContextDirectories(projects, homedir, serverProjects, projectsFolder)
+  if (candidates.length > 0) return candidates
+  if (homedir) return [homedir]
+  return []
 }
 
 function resolveDeletePtyContextDirectories(
@@ -192,9 +350,10 @@ function resolveDeletePtyContextDirectories(
   homedir: string,
   serverProjects: Project[],
   directory: string,
+  projectsFolder?: string,
 ) {
   const remaining = projects.filter((project) => pathKey(project.worktree) !== pathKey(directory))
-  const candidates = resolvePtyContextDirectories(remaining, homedir, serverProjects)
+  const candidates = resolvePtyContextDirectories(remaining, homedir, serverProjects, projectsFolder)
   if (candidates.length > 0) return candidates
   if (homedir) return [homedir]
   return []
@@ -206,17 +365,30 @@ async function rmdirDirectory(
   directory: string,
 ) {
   const win = isWindowsPath(directory)
+  const nodeArgs = [
+    "-e",
+    `require("fs").rmSync(${JSON.stringify(directory)},{recursive:true,force:true})`,
+  ]
+  const shellCommand = win ? "cmd.exe" : "sh"
   const primaryArgs = win
     ? windowsRemoveArgs(directory)
     : ["-c", `rm -rf "${directory}"`]
 
   for (const ptyContextDirectory of ptyContextDirectories) {
-    if (await runPty(client, ptyContextDirectory, primaryArgs, "delete-project")) return true
+    if (await runPty(client, ptyContextDirectory, resolveNodeRuntime(), nodeArgs, "delete-project")) {
+      return true
+    }
+
+    if (await runPty(client, ptyContextDirectory, shellCommand, primaryArgs, "delete-project-shell")) {
+      return true
+    }
 
     if (!win) continue
 
     const fallback = ["/d", "/s", "/c", `rmdir /s /q "${directory}"`]
-    if (await runPty(client, ptyContextDirectory, fallback, "delete-project-fallback")) return true
+    if (await runPty(client, ptyContextDirectory, shellCommand, fallback, "delete-project-fallback")) {
+      return true
+    }
   }
 
   return false
@@ -269,8 +441,9 @@ export function resolveHomeTemplateProjectID(
   projects: LocalProject[],
   homedir: string,
   serverProjects: Project[] = [],
+  projectsFolder?: string,
 ) {
-  const worktree = resolvePtyContextDirectory(projects, homedir, serverProjects)
+  const worktree = resolvePtyContextDirectory(projects, homedir, serverProjects, projectsFolder)
   if (!worktree) return
   return serverProjects.find((project) => pathKey(project.worktree) === pathKey(worktree))?.id
 }
@@ -282,17 +455,23 @@ export async function createHomeProjectDirectory(input: {
   projects: LocalProject[]
   serverProjects?: Project[]
   templateProjectID?: string
+  projectsFolder?: string
 }) {
   const { client, homedir, promptText, projects } = input
   if (!homedir) return
 
   const serverProjects = await resolveServerProjects(client, input.serverProjects)
-  const ptyContextDirectories = resolvePtyContextDirectories(projects, homedir, serverProjects)
+  const ptyContextDirectories = resolveCreatePtyContextDirectories(
+    projects,
+    homedir,
+    serverProjects,
+    input.projectsFolder,
+  )
   if (ptyContextDirectories.length === 0) return
 
   const used = collectUsedWorktrees(projects, serverProjects)
   const baseName = await resolveProjectName(client, promptText, input.templateProjectID)
-  const parent = joinPath(homedir, PROJECTS_FOLDER)
+  const parent = homeProjectsParent(homedir, input.projectsFolder)
   const directory = uniqueProjectDirectory(parent, baseName, used)
 
   const physical = await mkdirDirectory(client, ptyContextDirectories, directory)
@@ -315,9 +494,10 @@ export async function deleteHomeProjectDirectory(input: {
   directory: string
   projects: LocalProject[]
   serverProjects?: Project[]
+  projectsFolder?: string
 }) {
   const { client, homedir, directory, projects } = input
-  if (!homedir || !isDeletableHomeProjectPath(directory, homedir)) return true
+  if (!homedir || !isDeletableHomeProjectPath(directory, homedir, input.projectsFolder)) return true
 
   const serverProjects = await resolveServerProjects(client, input.serverProjects)
   const ptyContextDirectories = resolveDeletePtyContextDirectories(
@@ -325,6 +505,7 @@ export async function deleteHomeProjectDirectory(input: {
     homedir,
     serverProjects,
     directory,
+    input.projectsFolder,
   )
   if (ptyContextDirectories.length === 0) return false
 

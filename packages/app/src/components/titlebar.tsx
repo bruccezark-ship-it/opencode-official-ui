@@ -1,9 +1,13 @@
 import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js"
 import { A } from "@solidjs/router"
 import { Mark } from "@opencode-ai/ui/logo"
+import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
+import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
+import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
 import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
+import { useServerAuth } from "@/context/server-auth"
 import { ServerConnection, useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { useTabs } from "@/context/tabs"
@@ -11,6 +15,7 @@ import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
 import { resolveHomeDraftHref } from "@/pages/home-draft"
 import { stopWorkspacePreviewDevServer } from "@/pages/session/preview-runner"
+import { useSettingsCommand, useSettingsDialog } from "@/components/settings-dialog"
 import { createMediaQuery } from "@solid-primitives/media"
 import "./titlebar.css"
 
@@ -52,9 +57,16 @@ export function useTitlebarRightMount() {
   return mount
 }
 
+export function useTitlebarWorkspaceMount() {
+  const [mount, setMount] = createSignal<HTMLElement | null>(null)
+  onMount(() => setMount(document.getElementById("opencode-titlebar-workspace")))
+  return mount
+}
+
 export function Titlebar(_props: { update?: TitlebarUpdate }) {
   const platform = usePlatform()
   const settings = useSettings()
+  const auth = useServerAuth()
   const useV2Titlebar = createMemo(() => settings.general.newLayoutDesigns())
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => useV2Titlebar() && mobile() && settings.general.mobileTitlebarPosition() === "bottom")
@@ -72,6 +84,9 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
     return undefined
   }
   const windowsControlsWidth = () => `${windowsControlsBaseWidth / Math.max(titlebarZoom(), 1)}px`
+
+  // Register settings.open / mod+, once the shared titlebar is mounted (home + workspace).
+  useSettingsCommand()
 
   const getWin = () => {
     if (platform.platform !== "desktop") return
@@ -143,7 +158,7 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
       onDblClick={maximize}
     >
       <div
-        class="h-full flex-1 overflow-hidden flex flex-row items-center gap-1.5 px-2 md:pr-3"
+        class="h-full flex-1 overflow-hidden flex flex-row items-center gap-1.5 px-2 md:pr-3 relative"
         classList={{
           "pt-2": useV2Titlebar() && !bottom(),
           "pb-2": useV2Titlebar() && bottom(),
@@ -154,6 +169,17 @@ export function Titlebar(_props: { update?: TitlebarUpdate }) {
       >
         <TitlebarHomeLogo />
         <div class="flex-1" />
+        <div
+          id="opencode-titlebar-workspace"
+          class="hidden md:flex absolute top-0 bottom-0 min-w-0 items-center gap-1.5 pointer-events-auto z-[1]"
+          style={{
+            left: "var(--session-workspace-left, -9999px)",
+          }}
+        />
+        <div id="opencode-titlebar-right" class="hidden md:flex min-w-0 shrink-0 items-center gap-1.5 relative z-10" />
+        <Show when={auth.connected()}>
+          <TitlebarSettingsButton />
+        </Show>
         <Show when={windows() && !electronWindows()}>
           <div data-tauri-decorum-tb class="flex flex-row" />
         </Show>
@@ -185,13 +211,21 @@ function TitlebarHomeLogo() {
   })
 
   const stopPreview = () => {
+    const conn = server.current
+    if (!conn) return
+
+    const path = sync().data.path
     const selection = layout.home.selection()
-    if (!selection.directory) return
+    // Prefer the active workspace path — home.selection is often unset while
+    // viewing a session, which previously skipped stopping the preview server.
+    const directory = path.directory || path.worktree || selection.directory
+    if (!directory) return
+
     void stopWorkspacePreviewDevServer({
       global,
       layout,
-      server: selection.server,
-      directory: selection.directory,
+      server: ServerConnection.key(conn),
+      directory,
     })
   }
 
@@ -200,5 +234,24 @@ function TitlebarHomeLogo() {
       <Mark class="shrink-0" />
       <span data-slot="titlebar-home-logo-text">尚网</span>
     </A>
+  )
+}
+
+function TitlebarSettingsButton() {
+  const language = useLanguage()
+  const openSettings = useSettingsDialog()
+
+  return (
+    <TooltipV2 placement="bottom" value={language.t("sidebar.settings")}>
+      <IconButtonV2
+        type="button"
+        variant="ghost-muted"
+        size="large"
+        class="shrink-0"
+        icon={<IconV2 name="settings-gear" />}
+        onClick={openSettings}
+        aria-label={language.t("sidebar.settings")}
+      />
+    </TooltipV2>
   )
 }

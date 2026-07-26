@@ -44,10 +44,18 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     ensureDir(dir)
 
     const current = tree.dir[dir]
-    if (!opts?.force && current?.loaded) return Promise.resolve()
-
     const pending = inflight.get(dir)
-    if (pending) return pending
+
+    if (opts?.force) {
+      // Don't reuse an in-flight listing — it may have started before the
+      // filesystem change (e.g. delete) and would leave stale children.
+      if (pending) {
+        return pending.then(() => listDir(dir, { force: true }))
+      }
+    } else {
+      if (current?.loaded) return Promise.resolve()
+      if (pending) return pending
+    }
 
     setTree(
       "dir",
@@ -127,6 +135,51 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     return promise
   }
 
+  /** Optimistically drop a path from the tree (used on unlink before refresh). */
+  const removePath = (input: string) => {
+    const target = options.normalizeDir(input).replace(/\\/g, "/").replace(/\/+$/, "")
+    if (!target) return
+
+    const parent = target.includes("/") ? target.split("/").slice(0, -1).join("/") : ""
+    const existing = tree.node[target]
+
+    setTree(
+      "node",
+      produce((draft) => {
+        delete draft[target]
+        if (existing?.type === "directory") {
+          const prefix = target + "/"
+          for (const key of Object.keys(draft)) {
+            if (key.startsWith(prefix)) delete draft[key]
+          }
+        }
+      }),
+    )
+
+    if (tree.dir[parent]?.children) {
+      setTree(
+        "dir",
+        parent,
+        produce((draft) => {
+          draft.children = (draft.children ?? []).filter((child) => child !== target)
+        }),
+      )
+    }
+
+    if (existing?.type === "directory" || tree.dir[target]) {
+      setTree(
+        "dir",
+        produce((draft) => {
+          delete draft[target]
+          const prefix = target + "/"
+          for (const key of Object.keys(draft)) {
+            if (key.startsWith(prefix)) delete draft[key]
+          }
+        }),
+      )
+    }
+  }
+
   // `list: false` marks a directory expanded without fetching its children, for
   // trees whose nodes are synthesized from a filter; listing directories that
   // only exist on a diff's base branch fails and surfaces error toasts.
@@ -174,6 +227,7 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     children,
     node: (path: string) => tree.node[path],
     isLoaded: (path: string) => Boolean(tree.dir[path]?.loaded),
+    removePath,
     refreshAll,
     reset,
   }

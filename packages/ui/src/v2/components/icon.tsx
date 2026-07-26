@@ -69,6 +69,10 @@ const icons = {
     viewBox: "0 0 16 16",
     body: `<path d="M4.05559 9.38889H0.500007C0.500007 9.38889 0.500017 8.59298 0.500017 7.61112V2.27778C0.500017 1.29594 0.500102 0.5 0.500102 0.5H13.3889C13.3889 0.5 13.3889 1.29594 13.3889 2.27778V7.61112C13.3889 8.59298 13.3889 9.38889 13.3889 9.38889H9.83336M4.05559 9.38889V11.6111H6.94448H9.83336V9.38889M4.05559 9.38889H9.83336" transform="translate(1.05556 1.94444)" stroke="currentColor"/>`,
   },
+  phone: {
+    viewBox: "0 0 16 16",
+    body: `<path d="M5.5 1.5H10.5C11.0523 1.5 11.5 1.94772 11.5 2.5V13.5C11.5 14.0523 11.0523 14.5 10.5 14.5H5.5C4.94772 14.5 4.5 14.0523 4.5 13.5V2.5C4.5 1.94772 4.94772 1.5 5.5 1.5Z" stroke="currentColor"/><path d="M7 12.5H9" stroke="currentColor" stroke-linecap="square"/>`,
+  },
   "workspace-new": {
     viewBox: "0 0 16 16",
     body: `<path d="M2 10.7578V14.0011H5.24324M13.9991 5.24324V2H10.7559M13.9991 10.7578V14.0011H10.7559M2 5.24324V2H5.24324" stroke="currentColor" stroke-miterlimit="10" stroke-linecap="square"/><path d="M8 4.5V11.5M4.5 8H11.5" stroke="currentColor" stroke-linejoin="round"/>`,

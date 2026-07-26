@@ -24,10 +24,12 @@ describe("normalizeDevPreviewUrl", () => {
 
   test("rejects opencode server port", () => {
     expect(normalizeDevPreviewUrl("http://localhost:4096")).toBeUndefined()
+    expect(normalizeDevPreviewUrl("http://127.0.0.1:4096")).toBeUndefined()
   })
 
-  test("rejects external urls", () => {
-    expect(normalizeDevPreviewUrl("https://example.com")).toBeUndefined()
+  test("accepts dns hostnames for address-bar navigation", () => {
+    expect(normalizeDevPreviewUrl("https://example.com")).toBe("https://example.com/")
+    expect(normalizeDevPreviewUrl("http://app.example.com:8080/path")).toBe("http://app.example.com:8080/path")
   })
 })
 
@@ -89,6 +91,16 @@ describe("resolveWorkspacePreviewUrl", () => {
         uiOrigin: "http://localhost:3000",
       }),
     ).toBeUndefined()
+  })
+
+  test("keeps dns hostnames unchanged", () => {
+    expect(
+      resolveWorkspacePreviewUrl({
+        raw: "https://example.com/",
+        serverUrl: "http://localhost:4096",
+        uiOrigin: "http://localhost:3000",
+      }),
+    ).toBe("https://example.com/")
   })
 })
 

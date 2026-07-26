@@ -1,4 +1,4 @@
-# OpenWeb UI
+# 尚网
 
 从 [OpenCode](https://github.com/anomalyco/opencode) 独立提取的 Web UI，用于连接 `opencode serve` 后端。
 
@@ -58,11 +58,11 @@ bun run dev
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `VITE_OPENCODE_SERVER_HOST` | `localhost` | opencode serve 主机 |
-| `VITE_OPENCODE_SERVER_PORT` | `4096` | opencode serve 端口 |
+| `VITE_OPENCODE_SERVER_HOST` | `localhost` | 仅开发模式：opencode serve 主机 |
+| `VITE_OPENCODE_SERVER_PORT` | `4096` | 仅开发模式：opencode serve 端口 |
 | `VITE_GITHUB_CLIENT_ID` | — | 可选：GitHub OAuth App Client ID（设备登录；也可用 PAT） |
 
-开发模式下，UI 会连接 `http://<HOST>:<PORT>`。生产构建后，UI 默认连接同域（`location.origin`）。
+开发模式连接 `http://<HOST>:<PORT>`。生产构建默认连接同域（`location.origin`），由 Nginx 等反向代理把 API 转到 `opencode serve`。
 
 ## 可用命令
 
@@ -72,17 +72,68 @@ bun run dev
 | `bun run build` | 构建生产版本到 `packages/app/dist/` |
 | `bun run serve` | 预览生产构建 |
 
-## 生产部署
+## 生产部署（Nginx 反代）
 
 ```bash
 bun run build
 ```
 
-将 `packages/app/dist/` 部署到任意静态文件服务器。需确保：
+将 `packages/app/dist/` 交给 Nginx，并在**同一域名**上把 API/SSE/WebSocket 反代到本机 `opencode serve`（默认 `127.0.0.1:4096`）。生产产物会请求 `location.origin`，不会直连浏览器侧的 `localhost:4096`。
 
-1. 同时运行 `opencode serve`，或
-2. 将静态 UI 与 API 放在同一域名下（与 `opencode web` 一体化部署方式相同）
+示例：
 
+```nginx
+server {
+  listen 80;
+  server_name your.domain;
+
+  root /path/to/packages/app/dist;
+  index index.html;
+
+  # 静态资源 + SPA
+  location / {
+    try_files $uri $uri/ /index.html;
+  }
+
+  # opencode serve：REST / SSE / WebSocket（生产 UI 请求同域 location.origin）
+  location ~ ^/(agent|api|auth|command|config|event|experimental|file|find|formatter|global|instance|log|lsp|mcp|path|permission|project|provider|pty|question|session|skill|sync|tui|vcs)(/|$) {
+    proxy_pass http://127.0.0.1:4096;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+  }
+}
+
+# http 块中需有（WebSocket）：
+# map $http_upgrade $connection_upgrade {
+#   default upgrade;
+#   ''      close;
+# }
+```
+
+后端只监听本机即可（无需对公网开 CORS）：
+
+```bash
+opencode serve --port 4096 --hostname 127.0.0.1
+```
+
+部署后请在浏览器打开：
+
+`https://你的域名/global/health`
+
+应返回 JSON（类似 `{"healthy":true,...}`）。若变成整页 HTML，说明 Nginx **没有把 API 反代到 4096**，自动连接会失败并停在访客页。
+
+若 UI 与 API **不同源**（未用同域反代），才需要 CORS，例如本地 `bun run serve` 预览：
+
+```bash
+opencode serve --port 4096 --cors http://localhost:4173
+```
 ## 连接方式
 
 Web UI 通过 `@opencode-ai/sdk` 与 opencode serve 通信：

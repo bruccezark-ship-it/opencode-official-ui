@@ -20,7 +20,7 @@ import {
   homeProjectDirectories,
 } from "@/pages/layout/helpers"
 import { openHomeProjectWorkspace } from "@/pages/home-draft"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
 import { deleteServerProject } from "@/pages/home-project-create"
 
 function projectPreviewUrl(project: LocalProject) {
@@ -134,6 +134,7 @@ function HomeProjectCard(props: {
 function dedupeProjectsByPath<T extends { worktree: string }>(projects: T[]) {
   const seen = new Set<string>()
   return projects.filter((project) => {
+    if (isFilesystemRootWorktree(project.worktree)) return false
     const key = pathKey(project.worktree)
     if (seen.has(key)) return false
     seen.add(key)

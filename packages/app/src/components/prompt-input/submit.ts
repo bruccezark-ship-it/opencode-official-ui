@@ -15,13 +15,14 @@ import { useSDK, type DirectorySDK } from "@/context/sdk"
 import { useSync, type DirectorySync } from "@/context/sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { useGlobal } from "@/context/global"
-import { useServer } from "@/context/server"
+import { ServerConnection, useServer } from "@/context/server"
+import { useSettings } from "@/context/settings"
 import {
   createHomeProjectDirectory,
   isHomeRoute,
   resolveHomeTemplateProjectID,
 } from "@/pages/home-project-create"
-import { registerHomeWorkspace } from "@/pages/home-draft"
+import { scheduleHomeWorkspaceRegistration } from "@/pages/home-draft"
 import { pathKey } from "@/utils/path-key"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
@@ -214,6 +215,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const serverSDK = useServerSDK()
   const global = useGlobal()
   const server = useServer()
+  const settings = useSettings()
   const local = useLocal()
   const permission = usePermission()
   const prompt = input.prompt
@@ -346,6 +348,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const homedir = serverSync().data.path.home
     const draftID = search.draftId
     const fromHome = !!(draftID && isHomeRoute(location.pathname) && homedir)
+    let homeWorkspaceConn: ServerConnection.Any | undefined
 
     if (isNewSession && fromHome) {
       const conn = server.current
@@ -364,18 +367,21 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // Only create a fresh folder when the draft is still on the home directory.
       const alreadyInProject = pathKey(projectDirectory) !== pathKey(homedir)
 
-      if (alreadyInProject) {
-        tabs.updateDraft(draftID, { directory: projectDirectory })
-        registerHomeWorkspace(layout, global, conn, projectDirectory)
-        serverSync().child(projectDirectory, { bootstrap: true })
-      } else {
+      if (!alreadyInProject) {
+        const projectsFolder = settings.general.projectsFolder()
         const created = await createHomeProjectDirectory({
           client: serverSDK().client,
           homedir,
           promptText: text,
           projects: openedProjects,
           serverProjects,
-          templateProjectID: resolveHomeTemplateProjectID(openedProjects, homedir, serverProjects),
+          projectsFolder,
+          templateProjectID: resolveHomeTemplateProjectID(
+            openedProjects,
+            homedir,
+            serverProjects,
+            projectsFolder,
+          ),
         })
 
         if (!created) {
@@ -387,12 +393,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         }
 
         projectDirectory = created
-        // Update the draft directory before registering selection so HomeRouteContent
-        // cannot race a mismatched home draft and steal session navigation.
-        tabs.updateDraft(draftID, { directory: created })
-        registerHomeWorkspace(layout, global, conn, created)
-        serverSync().child(created, { bootstrap: true })
       }
+
+      // Do not updateDraft / registerHomeWorkspace / bootstrap here.
+      // That remounts home sync and loads the project list before navigation.
+      // Catalogue registration is scheduled after the session opens (see below).
+      homeWorkspaceConn = conn
     }
 
     const shouldAutoAccept = isNewSession && input.autoAccept()
@@ -465,6 +471,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           navigate(sessionHref(tab.server, session.id))
         } else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
+        // After entering the workspace: queue catalogue registration for the next home mount.
+        // Never open/load the project list while still leaving the homepage.
+        if (homeWorkspaceConn) {
+          scheduleHomeWorkspaceRegistration(layout, global, homeWorkspaceConn, projectDirectory)
+        }
       }
     }
     if (!session) {

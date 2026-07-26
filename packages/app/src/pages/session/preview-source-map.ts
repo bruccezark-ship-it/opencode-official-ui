@@ -108,6 +108,18 @@ export function normalizeMappedSourcePath(raw: string, structure: ProjectStructu
   return base ? joinPath(base, basename) : basename
 }
 
+/** Map a worktree-relative source path into the active SDK/session directory. */
+export function sdkRelativeSourcePath(path: string, structure: ProjectStructure) {
+  const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "")
+  // When the session already lives inside the package, strip the package prefix.
+  if (!structure.rootDir && structure.packagePath) {
+    const prefix = structure.packagePath.replace(/\\/g, "/").replace(/\/+$/, "")
+    if (normalized === prefix) return ""
+    if (normalized.startsWith(`${prefix}/`)) return normalized.slice(prefix.length + 1)
+  }
+  return normalized
+}
+
 /** Encode `file:startLine:startCol:endLine:endCol` (end optional). */
 export function formatOpencodeLocAttr(span: Pick<LocSpan, "file" | "startLine" | "startColumn" | "endLine" | "endColumn">) {
   const file = span.file.replace(/\\/g, "/")

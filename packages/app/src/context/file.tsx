@@ -211,8 +211,57 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           () => [],
         )
 
+    const pendingRefresh = new Set<string>()
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    let refreshAllTimer: ReturnType<typeof setTimeout> | undefined
+    const scheduleRefreshDir = (dir: string) => {
+      pendingRefresh.add(dir)
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer)
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined
+        const dirs = [...pendingRefresh]
+        pendingRefresh.clear()
+        for (const next of dirs) void tree.listDir(next, { force: true })
+      }, 200)
+    }
+    const scheduleRefreshAll = () => {
+      if (refreshAllTimer !== undefined) clearTimeout(refreshAllTimer)
+      refreshAllTimer = setTimeout(() => {
+        refreshAllTimer = undefined
+        void tree.refreshAll()
+      }, 200)
+    }
+
     const stop = sdk().event.listen((e) => {
-      invalidateFromWatcher(e.details, {
+      const event = e.details as {
+        type: string
+        properties?: unknown
+        data?: unknown
+      }
+
+      if (event.type === "session.diff") {
+        const fields =
+          (typeof event.properties === "object" && event.properties
+            ? (event.properties as Record<string, unknown>)
+            : undefined) ??
+          (typeof event.data === "object" && event.data ? (event.data as Record<string, unknown>) : undefined)
+        const diff = fields?.diff
+        if (!Array.isArray(diff)) return
+        let removed = false
+        for (const item of diff) {
+          if (!item || typeof item !== "object") continue
+          const entry = item as { file?: unknown; status?: unknown }
+          if (entry.status !== "deleted" || typeof entry.file !== "string") continue
+          const filePath = path.normalize(entry.file).replace(/\\/g, "/")
+          if (!filePath || filePath.startsWith(".git/")) continue
+          tree.removePath(filePath)
+          removed = true
+        }
+        if (removed) scheduleRefreshAll()
+        return
+      }
+
+      invalidateFromWatcher(event, {
         normalize: path.normalize,
         hasFile: (file) => Boolean(store.file[file]),
         isOpen: (file) => tabs.all().some((tab) => path.pathFromTab(tab) === file),
@@ -221,9 +270,9 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
         },
         node: tree.node,
         isDirLoaded: tree.isLoaded,
-        refreshDir: (dir) => {
-          void tree.listDir(dir, { force: true })
-        },
+        refreshDir: scheduleRefreshDir,
+        refreshAll: scheduleRefreshAll,
+        removePath: tree.removePath,
       })
     })
 
@@ -266,6 +315,15 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     const refreshAll = () => Promise.all([tree.refreshAll(), refreshLoadedFiles()])
 
     onCleanup(() => {
+      if (refreshTimer !== undefined) {
+        clearTimeout(refreshTimer)
+        refreshTimer = undefined
+      }
+      if (refreshAllTimer !== undefined) {
+        clearTimeout(refreshAllTimer)
+        refreshAllTimer = undefined
+      }
+      pendingRefresh.clear()
       stop()
       viewCache.clear()
     })

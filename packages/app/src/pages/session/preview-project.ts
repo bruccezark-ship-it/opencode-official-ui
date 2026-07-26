@@ -97,9 +97,10 @@ export function buildDevScriptPortArgs(input: {
   previewPort: number
 }) {
   const flags: string[] = []
-  if (input.remote && usesVite(input)) flags.push("--host")
+  const viteLike = usesVite(input) || usesAstro(input)
+  if (input.remote && viteLike) flags.push("--host")
   if (input.remote && usesNext(input)) flags.push("-H", "0.0.0.0")
-  if (usesVite(input)) {
+  if (viteLike) {
     flags.push("--port", String(input.previewPort), "--strictPort")
   } else if (usesNext(input)) {
     flags.push("-p", String(input.previewPort))
@@ -184,7 +185,13 @@ export function shouldUsePnpmLocalDev(structure: ProjectStructure) {
   return isPnpmWorkspaceStructure(structure)
 }
 
+export function usesAstro(input: { packageJson?: PackageJson | null; script?: string }) {
+  const deps = { ...input.packageJson?.dependencies, ...input.packageJson?.devDependencies }
+  return Boolean(deps?.astro || (input.script && /\bastro\b/.test(input.script)))
+}
+
 export function usesVite(input: { packageJson?: PackageJson | null; viteConfig?: string | null; script?: string }) {
+  if (usesAstro(input)) return false
   const deps = { ...input.packageJson?.dependencies, ...input.packageJson?.devDependencies }
   return Boolean(
     input.viteConfig ||
@@ -199,7 +206,7 @@ export function usesNext(input: { packageJson?: PackageJson | null; script?: str
   return Boolean(deps?.next || input.script?.includes("next"))
 }
 
-export type PreviewSelectDeployStrategy = "static" | "next-app" | "next-pages" | "vite-plugin" | "fallback"
+export type PreviewSelectDeployStrategy = "static" | "next-app" | "next-pages" | "vite-plugin" | "astro" | "fallback"
 
 function previewAppRoot(structure: ProjectStructure) {
   return structure.packagePath || structure.rootDir || ""
@@ -225,6 +232,31 @@ export function nextPagesDocumentPaths(structure: ProjectStructure) {
     joinPath(root, "src/pages/_document.tsx"),
     joinPath(root, "src/pages/_document.jsx"),
   ]
+}
+
+export function astroLayoutPaths(structure: ProjectStructure) {
+  const root = previewAppRoot(structure)
+  const names = [
+    "src/layouts/Layout.astro",
+    "src/layouts/BaseLayout.astro",
+    "src/layouts/Base.astro",
+    "src/layouts/MainLayout.astro",
+    "src/layouts/Main.astro",
+    "src/layouts/RootLayout.astro",
+    "src/layouts/DefaultLayout.astro",
+    "layouts/Layout.astro",
+    "src/pages/index.astro",
+    "pages/index.astro",
+    "src/components/Layout.astro",
+  ]
+  const paths = names.flatMap((name) => [joinPath(root, name), name])
+  const seen = new Set<string>()
+  return paths.filter((path) => {
+    const normalized = path.replace(/\\/g, "/")
+    if (!normalized || seen.has(normalized)) return false
+    seen.add(normalized)
+    return true
+  })
 }
 
 export function viteConfigPaths(structure: ProjectStructure) {
@@ -273,6 +305,15 @@ export async function resolvePreviewSelectDeployStrategy(input: {
     }
   }
 
+  // Astro has no root index.html; inject into layouts/pages instead of vite-plugin
+  // (transformIndexHtml is unreliable under Astro).
+  if (usesAstro({ packageJson: structure.packageJson, script })) {
+    for (const path of astroLayoutPaths(structure)) {
+      if (await readFile(path)) return "astro"
+    }
+    return "astro"
+  }
+
   // Prefer vite-plugin (picker HTML inject + JSX loc AST inject) when a Vite config exists and
   // the server is not yet running so the plugin loads on cold start. When the server is already
   // running, fall back to index.html injection so picker works immediately without restart.
@@ -283,6 +324,8 @@ export async function resolvePreviewSelectDeployStrategy(input: {
 
   if (hasVite) {
     for (const path of viteConfigPaths(structure)) {
+      // Skip Astro config content accidentally stored in viteConfig — only real vite.config paths.
+      if (/\bastro\.config\./i.test(path)) continue
       if (await readFile(path)) {
         if (input.serverRunning) return "fallback"
         return "vite-plugin"

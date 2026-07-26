@@ -22,3 +22,12 @@ export const pathKey = (path: string) => {
   if (isDrive(trimmed)) return `${trimmed}/` as PathKey
   return trimmed as PathKey
 }
+
+/** True for `/`, `C:`, `D:\`, etc. — not real projects for the home catalogue. */
+export function isFilesystemRootWorktree(worktree: string) {
+  const trimmed = worktree.trim()
+  if (!trimmed) return true
+  const key = pathKey(trimmed)
+  if (key === "/") return true
+  return /^[a-zA-Z]:\/?$/.test(key)
+}

@@ -16,13 +16,21 @@ export function isLoopbackPreviewHost(hostname: string) {
   return LOOPBACK_HOSTS.has(hostname)
 }
 
+function isDnsHostname(hostname: string) {
+  if (!hostname || hostname.length > 253) return false
+  const labels = hostname.split(".")
+  if (labels.length === 0) return false
+  return labels.every((label) => label.length > 0 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
+
 export function isAllowedPreviewHost(hostname: string) {
   if (LOOPBACK_HOSTS.has(hostname)) return true
   if (/^192\.168\./.test(hostname)) return true
   if (/^10\./.test(hostname)) return true
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true
   if (isIpv4(hostname)) return true
-  return false
+  // Allow DNS names so the preview address bar can open arbitrary sites.
+  return isDnsHostname(hostname)
 }
 
 export function getUiPreviewOrigin() {
@@ -37,7 +45,8 @@ export function normalizeDevPreviewUrl(input: string) {
   try {
     const url = new URL(trimmed)
     if (!["http:", "https:"].includes(url.protocol)) return
-    if (EXCLUDED_PORTS.has(url.port)) return
+    // Only block the local OpenCode serve port, not remote hosts that happen to use it.
+    if (EXCLUDED_PORTS.has(url.port) && isLoopbackPreviewHost(url.hostname)) return
     if (!isAllowedPreviewHost(url.hostname)) return
     return url.toString()
   } catch {

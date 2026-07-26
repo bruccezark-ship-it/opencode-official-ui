@@ -43,6 +43,7 @@ export type PackageJson = {
 
 const DEFAULT_PORTS = {
   vite: 5173,
+  astro: 4321,
   next: 3000,
   nuxt: 3000,
   reactScripts: 3000,
@@ -101,13 +102,17 @@ export function resolveProjectPreview(input: {
     port = extractPortFromViteConfig(input.viteConfig)
   }
 
+  const isAstro = Boolean(deps?.astro || (devScript && /\bastro\b/.test(devScript)))
   const isVite =
-    Boolean(input.viteConfig) ||
-    Boolean(deps?.vite || deps?.["@vitejs/plugin-react"] || deps?.["@vitejs/plugin-vue"]) ||
-    Boolean(devScript && /\bvite\b/.test(devScript))
+    !isAstro &&
+    (Boolean(input.viteConfig) ||
+      Boolean(deps?.vite || deps?.["@vitejs/plugin-react"] || deps?.["@vitejs/plugin-vue"]) ||
+      Boolean(devScript && /\bvite\b/.test(devScript)))
 
   if (!port) {
-    if (isVite) {
+    if (isAstro) {
+      port = DEFAULT_PORTS.astro
+    } else if (isVite) {
       port = DEFAULT_PORTS.vite
     } else if (deps?.next || devScript?.includes("next")) {
       port = DEFAULT_PORTS.next
@@ -128,6 +133,7 @@ export function resolveProjectPreview(input: {
     url: `http://${input.host}:${port}`,
     port,
     isVite,
+    isAstro,
   }
 }
 
@@ -169,6 +175,16 @@ export function normalizePreviewUrl(input: string) {
   const value = input.trim()
   if (!value) return ""
   if (/^https?:\/\//i.test(value)) return value
+
+  const hostPart = value.split("/")[0] ?? ""
+  const hostname = hostPart.replace(/:\d+$/, "").replace(/^\[|\]$/g, "")
+  const looksLikeIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)
+  const looksLikeLoopback =
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "0.0.0.0"
+  // Prefer https for DNS names typed into the address bar (e.g. example.com).
+  if (!looksLikeIp && !looksLikeLoopback && hostname.includes(".")) {
+    return `https://${value}`
+  }
   return `http://${value}`
 }
 
@@ -220,7 +236,8 @@ function isOpenCodeShell(html: string) {
   return (
     html.includes('id="oc-theme-preload-script"') ||
     html.includes("/src/entry.tsx") ||
-    html.includes("<title>OpenCode</title>")
+    html.includes("<title>OpenCode</title>") ||
+    html.includes("<title>尚网</title>")
   )
 }
 
@@ -245,6 +262,13 @@ export const VITE_CONFIG_CANDIDATES = [
   "vite.config.js",
   "vite.config.mjs",
   "vite.config.cjs",
+] as const
+
+export const ASTRO_CONFIG_CANDIDATES = [
+  "astro.config.mjs",
+  "astro.config.ts",
+  "astro.config.js",
+  "astro.config.cjs",
 ] as const
 
 export function resolvePreviewTarget(input: {

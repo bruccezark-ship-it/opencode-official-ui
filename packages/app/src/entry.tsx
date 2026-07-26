@@ -14,13 +14,13 @@ import { ServerConnection } from "./context/server"
 const DEFAULT_SERVER_URL_KEY = "opencode.settings.dat:defaultServerUrl"
 
 const getLocale = () => {
-  if (typeof navigator !== "object") return "en" as const
+  if (typeof navigator !== "object") return "zh" as const
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language]
   for (const language of languages) {
     if (!language) continue
     if (language.toLowerCase().startsWith("zh")) return "zh" as const
   }
-  return "en" as const
+  return "zh" as const
 }
 
 const getRootNotFoundError = () => {
@@ -99,17 +99,36 @@ if (!(root instanceof HTMLElement) && import.meta.env.DEV) {
   throw new Error(getRootNotFoundError())
 }
 
+const LOCAL_SERVER_URL = `http://${import.meta.env.VITE_OPENCODE_SERVER_HOST ?? "localhost"}:${import.meta.env.VITE_OPENCODE_SERVER_PORT ?? "4096"}`
+
+const isLoopbackHost = (hostname: string) =>
+  hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1"
+
 const getCurrentUrl = () => {
-  if (location.hostname.includes("opencode.ai")) return "http://localhost:4096"
-  if (import.meta.env.DEV)
-    return `http://${import.meta.env.VITE_OPENCODE_SERVER_HOST ?? "localhost"}:${import.meta.env.VITE_OPENCODE_SERVER_PORT ?? "4096"}`
+  // Dev: talk to opencode serve directly. Production (nginx etc.): same origin so
+  // the reverse proxy can forward API/SSE/WS to the backend.
+  if (import.meta.env.DEV) return LOCAL_SERVER_URL
   return location.origin
 }
 
 const getDefaultUrl = () => {
-  const lsDefault = readDefaultServerUrl()
-  if (lsDefault) return lsDefault
-  return getCurrentUrl()
+  // Production always boots on the page origin. A leftover localhost:4096 default
+  // from local testing would make nginx deploys health-check the user's PC.
+  if (import.meta.env.DEV) return LOCAL_SERVER_URL
+  return location.origin
+}
+
+/** Drop a stuck loopback defaultServerUrl when the UI is served from a real host. */
+const sanitizeStuckLocalDefault = () => {
+  if (import.meta.env.DEV) return
+  if (isLoopbackHost(location.hostname)) return
+  const stored = readDefaultServerUrl()
+  if (!stored) return
+  try {
+    if (isLoopbackHost(new URL(stored).hostname)) writeDefaultServerUrl(null)
+  } catch {
+    writeDefaultServerUrl(null)
+  }
 }
 
 const clearAuthToken = () => {
@@ -163,6 +182,7 @@ if (import.meta.env.VITE_SENTRY_DSN) {
 }
 
 if (root instanceof HTMLElement) {
+  sanitizeStuckLocalDefault()
   clearDefaultServerFromQuery()
   const auth = authFromToken(new URLSearchParams(location.search).get("auth_token"))
   clearAuthToken()

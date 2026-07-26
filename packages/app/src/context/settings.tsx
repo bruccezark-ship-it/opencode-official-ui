@@ -34,6 +34,8 @@ export interface Settings {
     showCustomAgents: boolean
     mobileTitlebarPosition: "top" | "bottom"
     newLayoutDesigns?: boolean
+    /** Relative to $HOME — homepage new projects and GitHub clones. */
+    projectsFolder: string
   }
   appearance: {
     fontSize: number
@@ -118,6 +120,7 @@ const defaultSettings: Settings = {
     editToolPartsExpanded: false,
     showCustomAgents: false,
     mobileTitlebarPosition: "top",
+    projectsFolder: "opencode-projects",
   },
   appearance: {
     fontSize: 14,
@@ -251,6 +254,13 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         newLayoutDesigns,
         setNewLayoutDesigns(value: boolean) {
           setStore("general", "newLayoutDesigns", value)
+        },
+        projectsFolder: withFallback(
+          () => store.general?.projectsFolder,
+          defaultSettings.general.projectsFolder,
+        ),
+        setProjectsFolder(value: string) {
+          setStore("general", "projectsFolder", value.trim())
         },
       },
       visibility: {

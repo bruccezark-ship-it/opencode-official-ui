@@ -2,7 +2,7 @@ import { Button } from "@opencode-ai/ui/button"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { Dialog } from "@opencode-ai/ui/dialog"
 import { TextField } from "@opencode-ai/ui/text-field"
-import { batch, Show } from "solid-js"
+import { batch, Show, createMemo } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -22,13 +22,24 @@ export function DialogServerConnect(props: { onConnected?: () => void }) {
   const auth = useServerAuth()
   const checkServerHealth = useCheckServerHealth()
 
+  const origin = normalizeServerUrl(typeof location !== "undefined" ? location.origin : "") ?? ""
+  const initial =
+    server.list.find((conn) => normalizeServerUrl(conn.http.url) === origin) ??
+    server.list.find((conn) => ServerConnection.local(conn)) ??
+    server.current
+
   const [store, setStore] = createStore({
-    url: "",
-    username: DEFAULT_USERNAME,
-    password: "",
+    url: initial?.http.url ?? origin ?? "http://localhost:4096",
+    username: initial?.http.username?.trim() || DEFAULT_USERNAME,
+    password: initial?.http.password ?? "",
     error: "",
     busy: false,
     showPassword: false,
+  })
+
+  const sameOrigin = createMemo(() => {
+    const url = normalizeServerUrl(store.url)
+    return !!origin && !!url && url === origin
   })
 
   const keyDown = (event: KeyboardEvent) => {
@@ -44,13 +55,9 @@ export function DialogServerConnect(props: { onConnected?: () => void }) {
   }
 
   const submit = async () => {
-    const normalized = normalizeServerUrl(store.url)
+    const normalized = normalizeServerUrl(sameOrigin() ? origin : store.url)
     if (!normalized) {
       setStore("error", language.t("dialog.server.add.error"))
-      return
-    }
-    if (!store.password.trim()) {
-      setStore("error", language.t("dialog.server.login.passwordRequired"))
       return
     }
 
@@ -59,7 +66,7 @@ export function DialogServerConnect(props: { onConnected?: () => void }) {
     const http: ServerConnection.HttpBase = {
       url: normalized,
       username: store.username.trim() || DEFAULT_USERNAME,
-      password: store.password,
+      ...(store.password.trim() ? { password: store.password } : {}),
     }
 
     const result = await checkServerHealth(http)
@@ -92,21 +99,33 @@ export function DialogServerConnect(props: { onConnected?: () => void }) {
   }
 
   return (
-    <Dialog title={language.t("dialog.server.connect.title")} description={language.t("dialog.server.connect.description")}>
+    <Dialog
+      title={language.t("dialog.server.connect.title")}
+      description={language.t("dialog.server.connect.description")}
+    >
       <div class="flex flex-1 min-h-0 flex-col px-5 pb-5">
         <div class="bg-surface-base rounded-md p-5 flex flex-col gap-3">
-          <TextField
-            type="text"
-            label={language.t("dialog.server.add.url")}
-            placeholder={language.t("dialog.server.add.placeholder")}
-            value={store.url}
-            autofocus
-            validationState={store.error ? "invalid" : "valid"}
-            error={store.error}
-            disabled={store.busy}
-            onChange={(value) => setStore({ url: value, error: "" })}
-            onKeyDown={keyDown}
-          />
+          <Show
+            when={!sameOrigin()}
+            fallback={
+              <div class="text-12-regular text-text-weak">
+                {language.t("dialog.server.add.url")}: {origin}
+              </div>
+            }
+          >
+            <TextField
+              type="text"
+              label={language.t("dialog.server.add.url")}
+              placeholder={language.t("dialog.server.add.placeholder")}
+              value={store.url}
+              autofocus
+              validationState={store.error ? "invalid" : "valid"}
+              error={store.error}
+              disabled={store.busy}
+              onChange={(value) => setStore({ url: value, error: "" })}
+              onKeyDown={keyDown}
+            />
+          </Show>
           <TextField
             type="text"
             label={language.t("dialog.server.login.username")}
@@ -121,10 +140,14 @@ export function DialogServerConnect(props: { onConnected?: () => void }) {
             label={language.t("dialog.server.login.password")}
             placeholder={language.t("dialog.server.add.passwordPlaceholder")}
             value={store.password}
+            autofocus={sameOrigin()}
             disabled={store.busy}
             onChange={(value) => setStore({ password: value, error: "" })}
             onKeyDown={keyDown}
           />
+          <Show when={sameOrigin() && store.error}>
+            <div class="text-12-regular text-text-critical-base">{store.error}</div>
+          </Show>
           <button
             type="button"
             class="self-start text-12-regular text-text-weak hover:text-text-base"

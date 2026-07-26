@@ -309,4 +309,55 @@ describe("resolvePreviewStartPlan", () => {
     expect(plan?.cwd).toBe("apps/web")
     expect(plan?.env?.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN).toBe("false")
   })
+
+  test("starts astro projects with port and strictPort flags", () => {
+    const plan = resolvePreviewStartPlan({
+      structure: {
+        kind: "node",
+        rootDir: "",
+        rootFiles: ["package.json", "astro.config.mjs"],
+        workspaceRootFiles: ["package.json"],
+        packageJson: {
+          scripts: { dev: "astro dev" },
+          dependencies: { astro: "5.0.0" },
+        },
+        workspacePackageJson: null,
+        viteConfig: null,
+        workspaceRootDir: "",
+        packagePath: "",
+      },
+      host: "localhost",
+      remote: false,
+      preview: { url: "http://localhost:4321", port: 4321 },
+    })
+
+    expect(plan?.command).toBe("npm")
+    expect(plan?.args).toEqual(["run", "dev", "--", "--port", "4321", "--strictPort"])
+    expect(plan?.url).toBe("http://localhost:4321")
+    expect(plan?.env).toEqual({ BROWSER: "none" })
+  })
+
+  test("adds host flag for remote astro projects", () => {
+    const plan = resolvePreviewStartPlan({
+      structure: {
+        kind: "node",
+        rootDir: "",
+        rootFiles: ["package.json"],
+        workspaceRootFiles: ["package.json"],
+        packageJson: {
+          scripts: { dev: "astro dev" },
+          dependencies: { astro: "5.0.0" },
+        },
+        workspacePackageJson: null,
+        viteConfig: null,
+        workspaceRootDir: "",
+        packagePath: "",
+      },
+      host: "10.0.0.8",
+      remote: true,
+      preview: { url: "http://10.0.0.8:4321", port: 4321 },
+    })
+
+    expect(plan?.args).toEqual(["run", "dev", "--", "--host", "--port", "4321", "--strictPort"])
+  })
 })

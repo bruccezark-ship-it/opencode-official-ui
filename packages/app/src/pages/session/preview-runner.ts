@@ -29,15 +29,28 @@ export async function findPreviewPty(
   client: DirectorySDK["client"],
   input?: { ptyId?: string; directory?: string },
 ) {
-  const response = await client.pty
-    .list(input?.directory ? { directory: input.directory } : undefined)
-    .catch(() => undefined)
-  const items = response?.data ?? []
-  if (input?.ptyId) {
-    const match = items.find((item) => item.id === input.ptyId)
-    if (match) return match
+  const list = async (directory?: string) => {
+    const response = await client.pty
+      .list(directory ? { directory } : undefined)
+      .catch(() => undefined)
+    return response?.data ?? []
   }
-  return items.find((item) => item.title === PREVIEW_PTY_TITLE)
+
+  const matchIn = (items: Array<{ id: string; title: string }>) => {
+    if (input?.ptyId) {
+      const match = items.find((item) => item.id === input.ptyId)
+      if (match) return match
+    }
+    return items.find((item) => item.title === PREVIEW_PTY_TITLE)
+  }
+
+  const scoped = await list(input?.directory)
+  const found = matchIn(scoped)
+  if (found || !input?.directory) return found
+
+  // After leaving a workspace the directory-scoped list can be empty while the
+  // preview PTY is still alive — fall back to an unscoped lookup by title/id.
+  return matchIn(await list())
 }
 
 async function listRunningPreviewPty(

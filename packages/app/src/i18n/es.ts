@@ -264,7 +264,7 @@ export const dict = {
 
   "prompt.popover.emptyResults": "Sin resultados coincidentes",
   "prompt.popover.emptyCommands": "Sin comandos coincidentes",
-  "prompt.dropzone.label": "Suelta imágenes, PDFs o archivos de texto aquí",
+  "prompt.dropzone.label": "Suelta imágenes, PDFs, archivos comprimidos o archivos de texto aquí",
   "prompt.dropzone.file.label": "Suelta para @mencionar archivo",
   "prompt.slash.badge.custom": "personalizado",
   "prompt.slash.badge.skill": "skill",
@@ -279,7 +279,7 @@ export const dict = {
   "prompt.action.stop": "Detener",
 
   "prompt.toast.pasteUnsupported.title": "Adjunto no compatible",
-  "prompt.toast.pasteUnsupported.description": "Solo se pueden adjuntar imágenes, PDFs o archivos de texto aquí.",
+  "prompt.toast.pasteUnsupported.description": "Solo se pueden adjuntar imágenes, PDFs, archivos comprimidos o archivos de texto aquí.",
   "prompt.toast.modelAgentRequired.title": "Selecciona un agente y modelo",
   "prompt.toast.modelAgentRequired.description": "Elige un agente y modelo antes de enviar un prompt.",
   "prompt.toast.worktreeCreateFailed.title": "Fallo al crear el árbol de trabajo",
@@ -326,17 +326,6 @@ export const dict = {
   "dialog.server.add.namePlaceholder": "Localhost",
   "dialog.server.add.username": "Nombre de usuario (opcional)",
   "dialog.server.add.password": "Contraseña (opcional)",
-  "dialog.server.connect.title": "Connect to server",
-  "dialog.server.connect.description": "Enter the OpenCode server address to continue.",
-  "dialog.server.login.title": "Server login",
-  "dialog.server.login.description": "This server requires authentication. Sign in to {{server}}.",
-  "dialog.server.login.username": "Username",
-  "dialog.server.login.password": "Password",
-  "dialog.server.login.passwordRequired": "Password is required",
-  "dialog.server.login.error": "Invalid username or password",
-  "dialog.server.login.button": "Sign in",
-  "dialog.server.login.showPassword": "Show password",
-  "dialog.server.login.hidePassword": "Hide password",
   "dialog.server.edit.title": "Editar servidor",
   "dialog.server.default.title": "Servidor predeterminado",
   "dialog.server.default.description":
@@ -633,7 +622,8 @@ export const dict = {
   "sidebar.project.viewAllSessions": "Ver todas las sesiones",
   "sidebar.project.clearNotifications": "Borrar notificaciones",
 
-  "app.name.desktop": "OpenCode Desktop",
+  "app.name": "尚网",
+  "app.name.desktop": "尚网",
 
   "settings.section.desktop": "Escritorio",
   "settings.section.server": "Servidor",

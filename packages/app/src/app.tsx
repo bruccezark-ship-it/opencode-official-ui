@@ -19,6 +19,7 @@ import {
   createResource,
   ErrorBoundary,
   type JSX,
+  onMount,
   type ParentProps,
   Show,
 } from "solid-js"
@@ -37,7 +38,7 @@ import { NotificationProvider } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
-import { ServerConnection, ServerProvider, useServer } from "@/context/server"
+import { ServerConnection, ServerProvider, useServer, normalizeServerUrl } from "@/context/server"
 import { ServerAuthProvider, useServerAuth } from "@/context/server-auth"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { HomeGuestComposer } from "@/pages/home-guest-composer"
@@ -50,6 +51,9 @@ import NewLayout from "@/pages/layout-new"
 import { ErrorPage } from "./pages/error"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
 import { pathKey } from "@/utils/path-key"
+import { checkServerHealth } from "@/utils/server-health"
+import { showServerConnectDialog } from "@/components/dialog-server-connect"
+import { useDialog } from "@opencode-ai/ui/context/dialog"
 
 import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
 import { HomeComposer } from "@/pages/home-composer"
@@ -57,7 +61,6 @@ import {
   findHomeDraft,
   findMatchingHomeDraft,
   homeDraftHref,
-  registerHomeWorkspace,
   resolveHomeDraftDirectory,
 } from "@/pages/home-draft"
 
@@ -276,10 +279,55 @@ function HomeRoute() {
 
 function HomeRouteContent() {
   const auth = useServerAuth()
+  const server = useServer()
+  const platform = usePlatform()
+  const dialog = useDialog()
+
+  onMount(() => {
+    void (async () => {
+      try {
+        await server.ready.promise
+
+        // Prefer the page-origin server. Never probe a stuck localhost entry when the
+        // UI itself is served from a real host (nginx).
+        const origin = normalizeServerUrl(typeof location !== "undefined" ? location.origin : "")
+        const pageIsLoopback =
+          typeof location !== "undefined" &&
+          (location.hostname === "localhost" ||
+            location.hostname === "127.0.0.1" ||
+            location.hostname === "[::1]")
+        const preferred =
+          (origin &&
+            server.list.find((conn) => normalizeServerUrl(conn.http.url) === origin)) ||
+          (pageIsLoopback ? server.list.find((conn) => ServerConnection.local(conn)) : undefined) ||
+          server.current
+        if (!preferred) return
+
+        const key = ServerConnection.key(preferred)
+        if (server.key !== key) server.setActive(key)
+
+        const result = await checkServerHealth(preferred.http, platform.fetch ?? globalThis.fetch, {
+          timeoutMs: 8_000,
+          retryCount: 1,
+        })
+        if (result.healthy) {
+          auth.connect()
+          return
+        }
+        if (result.unauthorized) {
+          showServerConnectDialog(dialog)
+        }
+      } finally {
+        auth.finishBoot()
+      }
+    })()
+  })
 
   return (
-    <Show when={auth.connected() ? auth.generation() : 0} keyed fallback={<HomeGuestComposer />}>
-      <HomeRouteConnectedContent />
+    <Show when={!auth.booting()} fallback={<HomeRouteLoading />}>
+      <Show when={auth.connected() ? auth.generation() : 0} keyed fallback={<HomeGuestComposer />}>
+        <HomeRouteConnectedContent />
+      </Show>
     </Show>
   )
 }
@@ -292,21 +340,44 @@ function HomeRouteConnectedContent() {
   const server = useServer()
   const layout = useLayout()
   const sync = useServerSync()
+  const auth = useServerAuth()
+  const dialog = useDialog()
 
   let homeDraftAction: string | undefined
+  let recovered = false
 
   const homeDirectory = createMemo(() => {
     const conn = server.current
     if (!conn) return ""
 
     const path = sync().data.path
-    return resolveHomeDraftDirectory(
+    const fromPath = resolveHomeDraftDirectory(
       conn,
       layout,
       global,
       path.home,
       path.directory || path.worktree,
     )
+    if (fromPath) return fromPath
+
+    // /path can lag behind /global/health under nginx; fall back so home can mount.
+    return sync().data.project.find((project) => !!project.worktree)?.worktree ?? ""
+  })
+
+  // Only leave the connected shell when the backend is confirmed down/unauthorized.
+  // Do NOT disconnect just because path/home is still empty — that raced the first
+  // bootstrap and bounced healthy nginx deploys back to the guest composer.
+  createEffect(() => {
+    if (recovered || !auth.connected() || !tabs.ready()) return
+
+    const conn = server.current
+    if (!conn) return
+    const health = global.servers.health[ServerConnection.key(conn)]
+    if (health?.healthy !== false) return
+
+    recovered = true
+    auth.disconnect()
+    if (health.unauthorized) showServerConnectDialog(dialog)
   })
 
   const draft = createMemo(() => {

@@ -5,7 +5,7 @@ export const PREVIEW_LOC_INJECT_MARKER = "opencodePreviewLocInject"
 // Vite reads transformIndexHtml plugins at dev-server startup — restart required after patching vite.config.
 export const PREVIEW_SELECT_VITE_PLUGIN_SOURCE = `const PREVIEW_SELECT_SCRIPT_URL = "/__opencode_preview_select__.js"
 const PREVIEW_SELECT_SCRIPT_MARKER = "data-opencode-preview-select"
-const PREVIEW_SELECT_PICKER_VERSION = "12"
+const PREVIEW_SELECT_PICKER_VERSION = "13"
 const PREVIEW_SELECT_SCRIPT_TAG = \`<script src="\${PREVIEW_SELECT_SCRIPT_URL}?v=\${PREVIEW_SELECT_PICKER_VERSION}" \${PREVIEW_SELECT_SCRIPT_MARKER} defer></script>\`
 const OPENCODE_LOC_ATTR = "data-opencode-loc"
 const PREVIEW_LOC_INJECT_MARKER = "opencodePreviewLocInject"

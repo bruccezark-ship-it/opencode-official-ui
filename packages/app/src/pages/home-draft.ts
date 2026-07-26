@@ -45,6 +45,20 @@ export function resolveHomeDraftDirectory(
   return homedir || fallbackDirectory || ""
 }
 
+type PendingHomeWorkspace = {
+  layout: ReturnType<typeof useLayout>
+  global: ReturnType<typeof useGlobal>
+  conn: ServerConn.Any
+  directory: string
+}
+
+/** Projects created from the home composer — catalogue/list load waits until home remounts. */
+const pendingHomeWorkspaces: PendingHomeWorkspace[] = []
+
+function pendingHomeWorkspaceKey(conn: ServerConn.Any, directory: string) {
+  return `${ServerConnection.key(conn)}\0${pathKey(directory)}`
+}
+
 /** Register a newly created home project without stealing home-route navigation. */
 export function registerHomeWorkspace(
   layout: ReturnType<typeof useLayout>,
@@ -64,6 +78,32 @@ export function registerHomeWorkspace(
   // watches that field and will create/switch a project draft, stealing navigation
   // away from the workspace/session after submit.
   layout.home.setSelection({ server: key })
+}
+
+/**
+ * Defer catalogue registration until the home page mounts again.
+ * Homepage submit must enter the workspace first and must not wait on project-list load.
+ */
+export function scheduleHomeWorkspaceRegistration(
+  layout: ReturnType<typeof useLayout>,
+  global: ReturnType<typeof useGlobal>,
+  conn: ServerConn.Any,
+  directory: string,
+) {
+  if (!directory) return
+  const key = pendingHomeWorkspaceKey(conn, directory)
+  if (pendingHomeWorkspaces.some((item) => pendingHomeWorkspaceKey(item.conn, item.directory) === key)) {
+    return
+  }
+  pendingHomeWorkspaces.push({ layout, global, conn, directory })
+}
+
+/** Flush deferred homepage projects into the opened list (call when home mounts). */
+export function flushHomeWorkspaceRegistrations() {
+  const pending = pendingHomeWorkspaces.splice(0)
+  for (const item of pending) {
+    registerHomeWorkspace(item.layout, item.global, item.conn, item.directory)
+  }
 }
 
 export async function waitForProjectBootstrap(

@@ -4,11 +4,29 @@ import {
   extractPortFromScript,
   extractPortFromViteConfig,
   findAvailablePreviewPort,
+  normalizePreviewUrl,
   previewHostFromServer,
   resolvePreviewHost,
   resolveProjectPreview,
   validatePreviewHtmlForTest,
 } from "./preview-url"
+
+describe("normalizePreviewUrl", () => {
+  test("adds https for bare dns names", () => {
+    expect(normalizePreviewUrl("example.com")).toBe("https://example.com")
+    expect(normalizePreviewUrl("app.example.com/path")).toBe("https://app.example.com/path")
+  })
+
+  test("keeps http for localhost and ips", () => {
+    expect(normalizePreviewUrl("localhost:5173")).toBe("http://localhost:5173")
+    expect(normalizePreviewUrl("192.168.1.8:5173")).toBe("http://192.168.1.8:5173")
+  })
+
+  test("preserves explicit schemes", () => {
+    expect(normalizePreviewUrl("http://example.com")).toBe("http://example.com")
+    expect(normalizePreviewUrl("https://example.com")).toBe("https://example.com")
+  })
+})
 
 describe("previewHostFromServer", () => {
   test("uses localhost for loopback servers", () => {
@@ -95,6 +113,47 @@ describe("resolveProjectPreview", () => {
     })
     expect(result.port).toBe(3000)
     expect(result.isVite).toBe(true)
+  })
+
+  test("detects astro default port", () => {
+    const result = resolveProjectPreview({
+      host: "localhost",
+      packageJson: {
+        scripts: { dev: "astro dev" },
+        dependencies: { astro: "^5.0.0" },
+      },
+    })
+    expect(result.url).toBe("http://localhost:4321")
+    expect(result.port).toBe(4321)
+    expect(result.isAstro).toBe(true)
+    expect(result.isVite).toBe(false)
+  })
+
+  test("prefers astro over transitive vite dependency for default port", () => {
+    const result = resolveProjectPreview({
+      host: "localhost",
+      packageJson: {
+        scripts: { dev: "astro dev" },
+        dependencies: { astro: "^5.0.0" },
+        devDependencies: { vite: "^6.0.0" },
+      },
+    })
+    expect(result.port).toBe(4321)
+    expect(result.isAstro).toBe(true)
+    expect(result.isVite).toBe(false)
+  })
+
+  test("reads astro server port from config content", () => {
+    const result = resolveProjectPreview({
+      host: "localhost",
+      packageJson: {
+        scripts: { dev: "astro dev" },
+        dependencies: { astro: "^5.0.0" },
+      },
+      viteConfig: "export default { server: { port: 4600 } }",
+    })
+    expect(result.port).toBe(4600)
+    expect(result.isAstro).toBe(true)
   })
 })
 

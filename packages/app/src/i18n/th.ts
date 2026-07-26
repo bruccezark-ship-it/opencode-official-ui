@@ -264,7 +264,7 @@ export const dict = {
 
   "prompt.popover.emptyResults": "ไม่พบผลลัพธ์ที่ตรงกัน",
   "prompt.popover.emptyCommands": "ไม่พบคำสั่งที่ตรงกัน",
-  "prompt.dropzone.label": "ลากรูปภาพ, PDF หรือไฟล์ข้อความมาวางที่นี่",
+  "prompt.dropzone.label": "ลากรูปภาพ, PDF, ไฟล์บีบอัด หรือไฟล์ข้อความมาวางที่นี่",
   "prompt.dropzone.file.label": "วางเพื่อ @กล่าวถึงไฟล์",
   "prompt.slash.badge.custom": "กำหนดเอง",
   "prompt.slash.badge.skill": "ทักษะ",
@@ -279,7 +279,7 @@ export const dict = {
   "prompt.action.stop": "หยุด",
 
   "prompt.toast.pasteUnsupported.title": "ไฟล์แนบที่ไม่รองรับ",
-  "prompt.toast.pasteUnsupported.description": "แนบได้เฉพาะรูปภาพ, PDF หรือไฟล์ข้อความเท่านั้น",
+  "prompt.toast.pasteUnsupported.description": "แนบได้เฉพาะรูปภาพ, PDF, ไฟล์บีบอัด หรือไฟล์ข้อความเท่านั้น",
   "prompt.toast.modelAgentRequired.title": "เลือกเอเจนต์และโมเดล",
   "prompt.toast.modelAgentRequired.description": "เลือกเอเจนต์และโมเดลก่อนส่งพร้อมท์",
   "prompt.toast.worktreeCreateFailed.title": "ไม่สามารถสร้าง worktree",
@@ -326,17 +326,6 @@ export const dict = {
   "dialog.server.add.namePlaceholder": "Localhost",
   "dialog.server.add.username": "ชื่อผู้ใช้ (ไม่บังคับ)",
   "dialog.server.add.password": "รหัสผ่าน (ไม่บังคับ)",
-  "dialog.server.connect.title": "Connect to server",
-  "dialog.server.connect.description": "Enter the OpenCode server address to continue.",
-  "dialog.server.login.title": "Server login",
-  "dialog.server.login.description": "This server requires authentication. Sign in to {{server}}.",
-  "dialog.server.login.username": "Username",
-  "dialog.server.login.password": "Password",
-  "dialog.server.login.passwordRequired": "Password is required",
-  "dialog.server.login.error": "Invalid username or password",
-  "dialog.server.login.button": "Sign in",
-  "dialog.server.login.showPassword": "Show password",
-  "dialog.server.login.hidePassword": "Hide password",
   "dialog.server.edit.title": "แก้ไขเซิร์ฟเวอร์",
   "dialog.server.default.title": "เซิร์ฟเวอร์เริ่มต้น",
   "dialog.server.default.description":
@@ -624,7 +613,8 @@ export const dict = {
   "sidebar.project.viewAllSessions": "ดูเซสชันทั้งหมด",
   "sidebar.project.clearNotifications": "ล้างการแจ้งเตือน",
 
-  "app.name.desktop": "OpenCode Desktop",
+  "app.name": "尚网",
+  "app.name.desktop": "尚网",
 
   "settings.section.desktop": "เดสก์ท็อป",
   "settings.section.server": "เซิร์ฟเวอร์",

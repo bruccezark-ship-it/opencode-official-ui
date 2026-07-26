@@ -1,4 +1,4 @@
-import { Component, Show, createMemo, createResource } from "solid-js"
+import { Component, Show, createEffect, createMemo, createResource, createSignal, untrack } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
 import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { SelectV2 } from "@opencode-ai/ui/v2/select-v2"
@@ -10,6 +10,8 @@ import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
+import { useGlobal } from "@/context/global"
+import { useServer } from "@/context/server"
 import { useUpdaterAction } from "../updater-action"
 import {
   monoDefault,
@@ -23,6 +25,13 @@ import {
   terminalInput,
   useSettings,
 } from "@/context/settings"
+import {
+  DEFAULT_PROJECTS_FOLDER,
+  saveProjectsFolderToServer,
+  syncProjectsFolderFromServer,
+} from "@/pages/projects-folder-settings"
+import { normalizeProjectsFolder } from "@/pages/home-project-create"
+import { showToast } from "@/utils/toast"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { SettingsListV2 } from "./parts/list"
 import { SettingsRowV2 } from "./parts/row"
@@ -83,9 +92,91 @@ export const SettingsGeneralV2: Component<{
   const settings = useSettings()
   const serverSync = useServerSync()
   const serverSdk = useServerSDK()
+  const server = useServer()
+  const global = useGlobal()
   const mobile = createMediaQuery("(max-width: 767px)")
 
   const updater = useUpdaterAction()
+
+  const [projectsFolderDraft, setProjectsFolderDraft] = createSignal(settings.general.projectsFolder())
+  const [projectsFolderSaving, setProjectsFolderSaving] = createSignal(false)
+
+  createEffect(() => {
+    const conn = server.current
+    if (!conn) return
+    const ctx = global.ensureServerCtx(conn)
+    const path = ctx.sync.data.path
+    const homedir = path.home
+    const fallbackDirectory = path.directory || path.worktree
+    if (!homedir && !fallbackDirectory && ctx.sync.data.project.length === 0) return
+    void syncProjectsFolderFromServer({
+      client: ctx.sdk.client,
+      homedir,
+      fallbackDirectory,
+      projects: untrack(() => ctx.projects.opened()),
+      serverProjects: untrack(() => ctx.sync.data.project),
+      draft: untrack(() => projectsFolderDraft()),
+      saved: untrack(() => settings.general.projectsFolder()),
+      setProjectsFolder: settings.general.setProjectsFolder,
+    }).then((remote) => {
+      if (remote) setProjectsFolderDraft(remote)
+    })
+  })
+
+  const projectsFolderDirty = createMemo(
+    () =>
+      normalizeProjectsFolder(projectsFolderDraft()) !==
+      normalizeProjectsFolder(settings.general.projectsFolder()),
+  )
+
+  const saveProjectsFolder = async () => {
+    if (projectsFolderSaving() || !projectsFolderDirty()) return
+    const conn = server.current
+    if (!conn) {
+      showToast({
+        variant: "error",
+        title: language.t("settings.general.row.projectsFolder.saveFailed.title"),
+        description: language.t("common.requestFailed"),
+      })
+      return
+    }
+
+    setProjectsFolderSaving(true)
+    try {
+      const ctx = global.ensureServerCtx(conn)
+      const path = ctx.sync.data.path
+      const saved = await saveProjectsFolderToServer({
+        client: ctx.sdk.client,
+        homedir: path.home,
+        fallbackDirectory: path.directory || path.worktree,
+        projects: ctx.projects.opened(),
+        serverProjects: ctx.sync.data.project,
+        projectsFolder: projectsFolderDraft(),
+        setProjectsFolder: settings.general.setProjectsFolder,
+      })
+      setProjectsFolderDraft(saved)
+      showToast({
+        title: language.t("settings.general.row.projectsFolder.saved.title"),
+        description: language.t("settings.general.row.projectsFolder.saved.description", {
+          path: saved,
+        }),
+      })
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message === "missingPtyDirectory"
+          ? language.t("settings.general.row.projectsFolder.ptyMissing")
+          : err instanceof Error
+            ? err.message
+            : language.t("common.requestFailed")
+      showToast({
+        variant: "error",
+        title: language.t("settings.general.row.projectsFolder.saveFailed.title"),
+        description: message,
+      })
+    } finally {
+      setProjectsFolderSaving(false)
+    }
+  }
 
   const dir = createMemo(() => {
     if (!props.sessionID) return undefined
@@ -254,6 +345,40 @@ export const SettingsGeneralV2: Component<{
               serverSync().updateConfig({ shell: option.value })
             }}
           />
+        </SettingsRowV2>
+
+        <SettingsRowV2
+          title={language.t("settings.general.row.projectsFolder.title")}
+          description={language.t("settings.general.row.projectsFolder.description")}
+        >
+          <div class="flex w-full max-w-[320px] items-center gap-2 sm:w-auto">
+            <div class="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
+              <TextInputV2
+                data-action="settings-projects-folder"
+                type="text"
+                appearance="base"
+                value={projectsFolderDraft()}
+                onInput={(event) => setProjectsFolderDraft(event.currentTarget.value)}
+                placeholder={DEFAULT_PROJECTS_FOLDER}
+                spellcheck={false}
+                autocorrect="off"
+                autocomplete="off"
+                autocapitalize="off"
+                aria-label={language.t("settings.general.row.projectsFolder.title")}
+              />
+            </div>
+            <ButtonV2
+              data-action="settings-projects-folder-save"
+              size="normal"
+              variant="neutral"
+              disabled={!projectsFolderDirty() || projectsFolderSaving()}
+              onClick={() => void saveProjectsFolder()}
+            >
+              {projectsFolderSaving()
+                ? language.t("common.saving")
+                : language.t("common.confirm")}
+            </ButtonV2>
+          </div>
         </SettingsRowV2>
 
         <SettingsRowV2

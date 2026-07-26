@@ -1,5 +1,8 @@
-import { Match, Show, Switch, createEffect, createMemo } from "solid-js"
-import { Tabs } from "@opencode-ai/ui/tabs"
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js"
+import { Icon } from "@opencode-ai/ui/icon"
+import { IconButton } from "@opencode-ai/ui/icon-button"
+import { TextField } from "@opencode-ai/ui/text-field"
+import { Tooltip } from "@opencode-ai/ui/tooltip"
 import { ResizeHandle } from "@opencode-ai/ui/resize-handle"
 import { createMediaQuery } from "@solid-primitives/media"
 import FileTree from "@/components/file-tree"
@@ -12,13 +15,13 @@ import { createSizing } from "@/pages/session/helpers"
 import type { FileNode } from "@opencode-ai/sdk/v2"
 
 /**
- * 预览窗口内的侧边文件树（与源项目 SessionSidePanel 中文件树同构：
- * 可折叠宽度、可拖拽调宽、展开目录、点击打开文件）。
- * 预览场景下仅展示「所有文件」；变更 diff 由同窗 Review 面板（WorkspacePreviewReview）承载。
+ * Bolt-style code-window file tree: compact icon header + file list / search.
  */
 export function WorkspacePreviewFileTree(props: {
   onFileClick?: (node: FileNode) => void
   activePath?: () => string | undefined
+  /** When true, tree is always expanded (Code window). */
+  forceOpen?: boolean
 }) {
   const layout = useLayout()
   const file = useFile()
@@ -26,7 +29,12 @@ export function WorkspacePreviewFileTree(props: {
   const isDesktop = createMediaQuery("(min-width: 768px)")
   const size = createSizing()
 
-  const fileOpen = createMemo(() => isDesktop() && layout.fileTree.opened())
+  const [treeTab, setTreeTab] = createSignal<"files" | "search">("files")
+  const [query, setQuery] = createSignal("")
+  const [results, setResults] = createSignal<string[]>([])
+  const [searching, setSearching] = createSignal(false)
+
+  const fileOpen = createMemo(() => isDesktop() && (props.forceOpen || layout.fileTree.opened()))
   const treeWidth = createMemo(() => (fileOpen() ? `${layout.fileTree.width()}px` : "0px"))
 
   const nofiles = createMemo(() => {
@@ -42,14 +50,61 @@ export function WorkspacePreviewFileTree(props: {
     void file.tree.list("")
   })
 
+  createEffect(() => {
+    const q = query().trim()
+    if (treeTab() !== "search") return
+    if (!q) {
+      setResults([])
+      setSearching(false)
+      return
+    }
+    setSearching(true)
+    let cancelled = false
+    const handle = window.setTimeout(() => {
+      void file
+        .searchFiles(q)
+        .then((hits) => {
+          if (cancelled) return
+          setResults(hits)
+        })
+        .catch(() => {
+          if (cancelled) return
+          setResults([])
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false)
+        })
+    }, 150)
+    return () => {
+      cancelled = true
+      window.clearTimeout(handle)
+    }
+  })
+
   const empty = (msg: string) => (
     <div class="h-full flex flex-col">
-      <div class="h-6 shrink-0" aria-hidden />
-      <div class="flex-1 pb-64 flex items-center justify-center text-center">
+      <div class="flex-1 pb-64 flex items-center justify-center text-center px-3">
         <div class="text-12-regular text-text-weak">{msg}</div>
       </div>
     </div>
   )
+
+  const openPath = (path: string) => {
+    const name = path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path
+    props.onFileClick?.({
+      name,
+      path,
+      absolute: path,
+      type: "file",
+      ignored: false,
+    })
+  }
+
+  const headerBtn = (active: boolean) => ({
+    "!size-6 !rounded-md": true,
+    "bg-surface-raised-base-hover text-text-strong": active,
+    "text-text-weak": !active,
+  })
 
   return (
     <div
@@ -64,40 +119,107 @@ export function WorkspacePreviewFileTree(props: {
       }}
       style={{ width: treeWidth() }}
     >
-      <div class="h-full flex flex-col overflow-hidden group/filetree border-l border-border-weaker-base">
-        <Tabs variant="pill" value="all" class="h-full" data-scope="filetree">
-          <Tabs.List>
-            <Tabs.Trigger value="all" class="flex-1" classes={{ button: "w-full" }}>
-              {language.t("session.files.all")}
-            </Tabs.Trigger>
-            <div class="shrink-0 flex items-center gap-0.5">
-              <FileTreeRefreshButton />
-              <FileTreeUploadButton />
-            </div>
-          </Tabs.List>
-          <Tabs.Content value="all" class="bg-background-stronger px-3 py-0">
+      <div class="h-full flex flex-col overflow-hidden group/filetree bg-background-stronger border-r border-border-weak-base">
+        <div class="shrink-0 flex items-center gap-0.5 px-1.5 h-9 border-b border-border-weaker-base">
+          <Tooltip value={language.t("session.files.tab")} placement="bottom" gutter={6}>
+            <IconButton
+              icon="file-tree"
+              variant="ghost"
+              size="small"
+              classList={headerBtn(treeTab() === "files")}
+              aria-label={language.t("session.files.tab")}
+              aria-pressed={treeTab() === "files"}
+              onClick={() => setTreeTab("files")}
+            />
+          </Tooltip>
+          <Tooltip value={language.t("session.files.search")} placement="bottom" gutter={6}>
+            <IconButton
+              icon="magnifying-glass"
+              variant="ghost"
+              size="small"
+              classList={headerBtn(treeTab() === "search")}
+              aria-label={language.t("session.files.search")}
+              aria-pressed={treeTab() === "search"}
+              onClick={() => setTreeTab("search")}
+            />
+          </Tooltip>
+          <FileTreeUploadButton />
+          <FileTreeRefreshButton />
+        </div>
+
+        <Show when={treeTab() === "files"}>
+          <div class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2 pb-3">
             <Switch>
               <Match when={nofiles()}>{empty(language.t("session.files.empty"))}</Match>
               <Match when={true}>
                 <FileTree
                   path=""
-                  class="pt-3"
+                  class="pt-2"
                   active={props.activePath?.()}
                   onFileClick={(node) => props.onFileClick?.(node)}
                 />
               </Match>
             </Switch>
-          </Tabs.Content>
-        </Tabs>
+          </div>
+        </Show>
+
+        <Show when={treeTab() === "search"}>
+          <div class="flex flex-col flex-1 min-h-0">
+            <div class="shrink-0 px-2 pt-2 pb-1">
+              <TextField
+                value={query()}
+                onChange={setQuery}
+                label={language.t("session.files.search.placeholder")}
+                hideLabel
+                placeholder={language.t("session.files.search.placeholder")}
+              />
+            </div>
+            <div class="flex-1 min-h-0 overflow-y-auto px-1 pb-3">
+              <Show when={query().trim()} fallback={empty(language.t("session.files.search.hint"))}>
+                <Show
+                  when={searching()}
+                  fallback={
+                    <Show
+                      when={results().length > 0}
+                      fallback={empty(language.t("session.files.search.empty"))}
+                    >
+                      <ul class="flex flex-col gap-0.5 py-1">
+                        <For each={results()}>
+                          {(path) => (
+                            <li>
+                              <button
+                                type="button"
+                                class="w-full text-left rounded-md px-2 py-1.5 text-12-regular text-text-base hover:bg-surface-raised-base-hover truncate"
+                                classList={{
+                                  "bg-surface-raised-base-hover": props.activePath?.() === path,
+                                }}
+                                onClick={() => openPath(path)}
+                              >
+                                {path}
+                              </button>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                  }
+                >
+                  {empty(language.t("session.files.search.loading"))}
+                </Show>
+              </Show>
+            </div>
+          </div>
+        </Show>
       </div>
+
       <Show when={fileOpen()}>
         <div onPointerDown={() => size.start()}>
           <ResizeHandle
             direction="horizontal"
-            edge="start"
+            edge="end"
             size={layout.fileTree.width()}
-            min={200}
-            max={480}
+            min={180}
+            max={420}
             onResize={(width) => {
               size.touch()
               layout.fileTree.resize(width)

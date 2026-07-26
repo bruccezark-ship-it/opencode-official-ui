@@ -18,6 +18,24 @@ describe("findPreviewPty", () => {
     expect((await findPreviewPty(client as never))?.id).toBe("preview-1")
     expect((await findPreviewPty(client as never, { ptyId: "other" }))?.id).toBe("other")
   })
+
+  test("falls back to unscoped list when directory filter misses", async () => {
+    const calls: Array<string | undefined> = []
+    const client = {
+      pty: {
+        list: async (input?: { directory?: string }) => {
+          calls.push(input?.directory)
+          if (input?.directory) return { data: [] }
+          return {
+            data: [{ id: "preview-1", title: PREVIEW_PTY_TITLE, status: "running" as const }],
+          }
+        },
+      },
+    }
+
+    expect((await findPreviewPty(client as never, { directory: "/proj" }))?.id).toBe("preview-1")
+    expect(calls).toEqual(["/proj", undefined])
+  })
 })
 
 describe("stopPreviewDevServer", () => {

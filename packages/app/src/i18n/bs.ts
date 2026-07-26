@@ -265,7 +265,7 @@ export const dict = {
 
   "prompt.popover.emptyResults": "Nema rezultata",
   "prompt.popover.emptyCommands": "Nema komandi",
-  "prompt.dropzone.label": "Ovdje prevucite slike, PDF-ove ili tekstualne datoteke",
+  "prompt.dropzone.label": "Ovdje prevucite slike, PDF-ove, arhive ili tekstualne datoteke",
   "prompt.dropzone.file.label": "Spusti za @spominjanje datoteke",
   "prompt.slash.badge.custom": "prilagođeno",
   "prompt.slash.badge.skill": "skill",
@@ -280,7 +280,7 @@ export const dict = {
   "prompt.action.stop": "Zaustavi",
 
   "prompt.toast.pasteUnsupported.title": "Nepodržan prilog",
-  "prompt.toast.pasteUnsupported.description": "Ovdje se mogu priložiti samo slike, PDF-ovi ili tekstualne datoteke.",
+  "prompt.toast.pasteUnsupported.description": "Ovdje se mogu priložiti samo slike, PDF-ovi, arhive ili tekstualne datoteke.",
   "prompt.toast.modelAgentRequired.title": "Odaberi agenta i model",
   "prompt.toast.modelAgentRequired.description": "Odaberi agenta i model prije slanja upita.",
   "prompt.toast.worktreeCreateFailed.title": "Neuspješno kreiranje worktree-a",
@@ -327,17 +327,6 @@ export const dict = {
   "dialog.server.add.namePlaceholder": "Localhost",
   "dialog.server.add.username": "Korisničko ime (opcionalno)",
   "dialog.server.add.password": "Lozinka (opcionalno)",
-  "dialog.server.connect.title": "Connect to server",
-  "dialog.server.connect.description": "Enter the OpenCode server address to continue.",
-  "dialog.server.login.title": "Server login",
-  "dialog.server.login.description": "This server requires authentication. Sign in to {{server}}.",
-  "dialog.server.login.username": "Username",
-  "dialog.server.login.password": "Password",
-  "dialog.server.login.passwordRequired": "Password is required",
-  "dialog.server.login.error": "Invalid username or password",
-  "dialog.server.login.button": "Sign in",
-  "dialog.server.login.showPassword": "Show password",
-  "dialog.server.login.hidePassword": "Hide password",
   "dialog.server.edit.title": "Uredi server",
   "dialog.server.default.title": "Podrazumijevani server",
   "dialog.server.default.description":
@@ -630,7 +619,8 @@ export const dict = {
   "sidebar.project.viewAllSessions": "Prikaži sve sesije",
   "sidebar.project.clearNotifications": "Očisti obavijesti",
 
-  "app.name.desktop": "OpenCode Desktop",
+  "app.name": "尚网",
+  "app.name.desktop": "尚网",
 
   "settings.section.desktop": "Desktop",
   "settings.section.server": "Server",

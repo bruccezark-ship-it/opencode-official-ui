@@ -3,15 +3,6 @@ import { createStore } from "solid-js/store"
 
 const STORAGE_KEY = "opencode.server.sessionConnected"
 
-function readConnected(): boolean {
-  if (typeof sessionStorage === "undefined") return false
-  try {
-    return sessionStorage.getItem(STORAGE_KEY) === "1"
-  } catch {
-    return false
-  }
-}
-
 function writeConnected(value: boolean) {
   if (typeof sessionStorage === "undefined") return
   try {
@@ -24,40 +15,51 @@ function writeConnected(value: boolean) {
 
 type ServerAuthValue = {
   connected: Accessor<boolean>
+  /** True while the initial auto-connect health probe is in flight. */
+  booting: Accessor<boolean>
   /** Increments on each successful connect so home can remount cleanly. */
   generation: Accessor<number>
   connect: () => void
   disconnect: () => void
+  finishBoot: () => void
 }
 
 const ServerAuthContext = createContext<ServerAuthValue>()
 
 /**
- * Session-scoped gate: home starts disconnected (no health check / bootstrap /
- * project list) until the user signs in via the connect dialog.
+ * Session-scoped gate. Starts disconnected; the home route probes the configured
+ * serve URL and calls connect() only when healthy, so we never Splash-deadlock
+ * waiting for path/bootstrap against a down or unauthorized backend.
  */
 export function ServerAuthProvider(props: ParentProps) {
   const [store, setStore] = createStore({
-    connected: readConnected(),
-    generation: readConnected() ? 1 : 0,
+    connected: false,
+    booting: true,
+    generation: 0,
   })
 
   const connected = createMemo(() => store.connected)
+  const booting = createMemo(() => store.booting)
   const generation = createMemo(() => store.generation)
 
   const value: ServerAuthValue = {
     connected,
+    booting,
     generation,
     connect() {
       writeConnected(true)
       setStore({
         connected: true,
+        booting: false,
         generation: store.generation + 1,
       })
     },
     disconnect() {
       writeConnected(false)
-      setStore({ connected: false })
+      setStore({ connected: false, booting: false })
+    },
+    finishBoot() {
+      if (store.booting) setStore("booting", false)
     },
   }
 

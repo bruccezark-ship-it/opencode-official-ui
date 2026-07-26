@@ -55,7 +55,7 @@ import {
 } from "@/pages/layout/helpers"
 import { SessionTabAvatar } from "@/pages/layout/session-tab-avatar"
 import { sessionTitle } from "@/utils/session-title"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
 import { useGlobal } from "@/context/global"
 import { useCommand } from "@/context/command"
 import { Binary } from "@opencode-ai/core/util/binary"
@@ -68,6 +68,7 @@ import { preloadMarkdown } from "@opencode-ai/session-ui/markdown-cache"
 import { archiveHomeSession } from "./home-session-archive"
 import { shouldOpenSessionInBackground } from "./home-session-open"
 import { showToast } from "@/utils/toast"
+import { stopWorkspacePreviewDevServer } from "@/pages/session/preview-runner"
 
 const HOME_SESSION_LIMIT = 64
 const HOME_SESSION_HEADER_STICKY_TOP = 12
@@ -284,7 +285,10 @@ export function NewHome() {
     return global.ensureServerCtx(conn)
   })
   const focusedSync = () => focusedServerCtx()?.sync ?? sync()
-  const projects = createMemo(() => focusedServerCtx()?.projects.list() ?? layout.projects.list())
+  const projects = createMemo(() => {
+    const list = focusedServerCtx()?.projects.list() ?? layout.projects.list()
+    return list.filter((project) => !isFilesystemRootWorktree(project.worktree))
+  })
   const recentlyClosed = createMemo(
     () => focusedServerCtx()?.projects.recentlyClosed() ?? layout.projects.recentlyClosed(),
   )
@@ -561,6 +565,12 @@ export function NewHome() {
           chooseProject={(conn) => void chooseProject(conn)}
           editProject={editProject}
           closeProject={(conn, directory) => {
+            void stopWorkspacePreviewDevServer({
+              global,
+              layout,
+              server: ServerConnection.key(conn),
+              directory,
+            })
             const next = closeHomeProject(
               selection(),
               ServerConnection.key(conn),

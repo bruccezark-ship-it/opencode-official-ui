@@ -2,10 +2,12 @@ import { createEffect, createMemo, createResource, createSignal, onCleanup, onMo
 import { createStore } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { IconButton } from "@opencode-ai/ui/icon-button"
+import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
 import { Icon } from "@opencode-ai/ui/v2/icon"
 import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { TooltipV2 } from "@opencode-ai/ui/v2/tooltip-v2"
+import { sendFollowupDraft } from "@/components/prompt-input/submit"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useLocal } from "@/context/local"
@@ -16,6 +18,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 
 import { showToast } from "@/utils/toast"
+import { formatServerError } from "@/utils/server-errors"
 import { getConfiguredServerHost, resolveWorkspacePreviewUrl } from "@/utils/dev-preview-url"
 
 import { ensurePreviewDevServer, stopPreviewDevServer, type PreviewStartError } from "@/pages/session/preview-runner"
@@ -174,6 +177,8 @@ export function WorkspacePreviewContent(props: {
 
       previewUrl: "" as string,
 
+      viewportMode: "desktop" as "desktop" | "mobile",
+
     }),
 
   )
@@ -197,6 +202,8 @@ export function WorkspacePreviewContent(props: {
   const [autoStart, setAutoStart] = createSignal(true)
 
   const [stopping, setStopping] = createSignal(false)
+
+  const [publishing, setPublishing] = createSignal(false)
 
   const readFile = async (path: string) => {
     try {
@@ -593,7 +600,7 @@ export function WorkspacePreviewContent(props: {
             error: startFailure,
             agent,
             model: { providerID: model.provider.id, modelID: model.id },
-            variant: local.model.selected(),
+            variant: local.model.variant.current(),
             t: language.t,
           }).catch((error) => {
             console.error("[session-preview] failed to request agent start preview server", error)
@@ -704,12 +711,13 @@ export function WorkspacePreviewContent(props: {
   }
 
   onCleanup(() => {
-    void stopPreviewDevServer({
-      client: sdk().client,
-      ptyId: store.ptyId || undefined,
-      directory: sdk().directory,
-    })
-    layout.workspacePreview(workspaceKey()).clear()
+    // Capture before parent SDK/context teardown can change reactive sdk().
+    const client = sdk().client
+    const directory = sdk().directory
+    const ptyId = store.ptyId || undefined
+    const key = workspaceKey()
+    void stopPreviewDevServer({ client, ptyId, directory })
+    layout.workspacePreview(key).clear()
   })
 
 
@@ -720,15 +728,74 @@ export function WorkspacePreviewContent(props: {
     platform.openLink(url)
   }
 
+  const requestPublish = async () => {
+    if (publishing()) return
+
+    const sessionID = params.id
+    const model = local.model.current()
+    const agent = local.agent.current()?.name
+    if (!sessionID) {
+      showToast({
+        variant: "error",
+        title: language.t("session.preview.publishFailed"),
+        description: language.t("prompt.toast.promptSendFailed.description"),
+      })
+      return
+    }
+    if (!agent || !model) {
+      showToast({
+        variant: "error",
+        title: language.t("prompt.toast.modelAgentRequired.title"),
+        description: language.t("prompt.toast.modelAgentRequired.description"),
+      })
+      return
+    }
+
+    const text = "当前项目是否是react项目，如果是就执行构建该项目，否则，不做任何处理。"
+    setPublishing(true)
+    try {
+      const sent = await sendFollowupDraft({
+        client: sdk().client,
+        sync: sync(),
+        serverSync: serverSync(),
+        draft: {
+          sessionID,
+          sessionDirectory: sdk().directory,
+          prompt: [{ type: "text", content: text, start: 0, end: text.length }],
+          context: [],
+          agent,
+          model: { providerID: model.provider.id, modelID: model.id },
+          variant: local.model.variant.current(),
+        },
+        optimisticBusy: true,
+      })
+      if (sent) {
+        showToast({
+          variant: "info",
+          title: language.t("session.preview.publishRequested"),
+        })
+      }
+    } catch (error) {
+      console.error("[session-preview] failed to request agent publish build", error)
+      showToast({
+        variant: "error",
+        title: language.t("session.preview.publishFailed"),
+        description: formatServerError(error, language.t, language.t("common.requestFailed")),
+      })
+    } finally {
+      setPublishing(false)
+    }
+  }
+
   const statusKey = createMemo(() => previewPhaseMessageKey(phase()))
 
   const showIframe = createMemo(() => {
     const url = activeUrl()
     if (!url) return false
+    // Manual address-bar navigation should load immediately (domains / custom URLs).
+    if (store.override) return true
     const detected = props.detectedUrl?.()
-    const external =
-      Boolean(store.override) ||
-      Boolean(detected && !props.detectedManual?.() && !store.previewUrl && !autoStart())
+    const external = Boolean(detected && !props.detectedManual?.() && !store.previewUrl && !autoStart())
     if (external) return reachable() === true
     if (previewSelectMode.active() || deployingSelect()) return phase() === "ready"
     return phase() === "ready"
@@ -1094,77 +1161,76 @@ export function WorkspacePreviewContent(props: {
           </TooltipV2>
         </Show>
 
+        <div
+          role="group"
+          aria-label={`${language.t("session.preview.viewport.desktop")} / ${language.t("session.preview.viewport.mobile")}`}
+          class="flex shrink-0 items-center rounded-md border border-border-weak-base p-0.5"
+        >
+          <TooltipV2 value={language.t("session.preview.viewport.desktop")}>
+            <IconButtonV2
+              variant={(store.viewportMode ?? "desktop") === "desktop" ? "contrast" : "ghost"}
+              size="small"
+              icon={<Icon name="monitor" />}
+              aria-label={language.t("session.preview.viewport.desktop")}
+              aria-pressed={(store.viewportMode ?? "desktop") === "desktop"}
+              onClick={() => setStore("viewportMode", "desktop")}
+            />
+          </TooltipV2>
+          <TooltipV2 value={language.t("session.preview.viewport.mobile")}>
+            <IconButtonV2
+              variant={store.viewportMode === "mobile" ? "contrast" : "ghost"}
+              size="small"
+              icon={<Icon name="phone" />}
+              aria-label={language.t("session.preview.viewport.mobile")}
+              aria-pressed={store.viewportMode === "mobile"}
+              onClick={() => setStore("viewportMode", "mobile")}
+            />
+          </TooltipV2>
+        </div>
+
         <TooltipV2 value={language.t("session.preview.refresh")}>
-
           <IconButtonV2
-
             variant="ghost"
-
             size="small"
-
             icon={<Icon name="reset" />}
-
             aria-label={language.t("session.preview.refresh")}
-
             onClick={refresh}
-
           />
-
         </TooltipV2>
 
         <Show when={canStopServer()}>
-
           <TooltipV2 value={language.t("session.preview.stop")}>
-
-            <IconButtonV2
-
+            <IconButton
+              icon="stop"
               variant="ghost"
-
               size="small"
-
-              icon={<Icon name="stop" />}
-
               aria-label={language.t("session.preview.stop")}
-
               disabled={stopping()}
-
               onClick={() => void stopServer()}
-
             />
-
           </TooltipV2>
-
         </Show>
 
-        <TooltipV2 value={language.t("command.fileTree.toggle")}>
-          <IconButton
-            icon={layout.fileTree.opened() ? "file-tree-active" : "file-tree"}
-            variant="ghost"
-            size="small"
-            aria-label={language.t("command.fileTree.toggle")}
-            aria-pressed={layout.fileTree.opened()}
-            aria-controls="file-tree-panel"
-            onClick={() => layout.fileTree.toggle()}
-          />
-        </TooltipV2>
-
         <TooltipV2 value={language.t("session.preview.openExternal")}>
-
           <IconButton
-
             icon="expand"
-
             variant="ghost"
-
             size="small"
-
             aria-label={language.t("session.preview.openExternal")}
-
             onClick={openExternal}
-
           />
-
         </TooltipV2>
+
+        <ButtonV2
+          variant="neutral"
+          size="small"
+          icon="outline-square-arrow"
+          aria-label={language.t("session.preview.publish")}
+          disabled={publishing()}
+          onClick={() => void requestPublish()}
+        >
+          {language.t("session.preview.publish")}
+        </ButtonV2>
 
       </div>
 
@@ -1276,18 +1342,32 @@ export function WorkspacePreviewContent(props: {
 
               <Show when={showIframe()}>
 
-                <div class="relative flex-1 min-h-0 w-full">
-                  <iframe
-                    ref={(el) => {
-                      previewFrame = el
+                <div
+                  class="relative flex-1 min-h-0 w-full"
+                  classList={{
+                    "flex items-center justify-center overflow-auto bg-background-stronger/40 p-4":
+                      store.viewportMode === "mobile",
+                  }}
+                >
+                  <div
+                    classList={{
+                      "absolute inset-0": (store.viewportMode ?? "desktop") === "desktop",
+                      "relative h-full max-h-full w-auto max-w-full overflow-hidden rounded-[28px] border border-border-weak-base bg-background-base shadow-[var(--v2-elevation-raised)] aspect-[390/844]":
+                        store.viewportMode === "mobile",
                     }}
-                    key={`${reloadKey()}:${url()}`}
-                    src={url()}
-                    title={language.t("session.tab.preview")}
-                    class="absolute inset-0 w-full h-full border-0 bg-background-base"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-                    onLoad={() => notifyPicker()}
-                  />
+                  >
+                    <iframe
+                      ref={(el) => {
+                        previewFrame = el
+                      }}
+                      key={`${reloadKey()}:${url()}`}
+                      src={url()}
+                      title={language.t("session.tab.preview")}
+                      class="absolute inset-0 w-full h-full border-0 bg-background-base"
+                      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+                      onLoad={() => notifyPicker()}
+                    />
+                  </div>
 
                   <Show when={layerCandidates()}>
                     {(layers) => (

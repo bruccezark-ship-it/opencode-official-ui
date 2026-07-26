@@ -54,8 +54,10 @@ import { ConstrainDragXAxis, getDraggableId } from "@/utils/solid-dnd"
 import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { ServerConnection, useServer } from "@/context/server"
+import { useGlobal } from "@/context/global"
 import { useLanguage, type Locale } from "@/context/language"
 import { pathKey } from "@/utils/path-key"
+import { stopWorkspacePreviewDevServer } from "@/pages/session/preview-runner"
 import {
   displayName,
   effectiveWorkspaceOrder,
@@ -101,6 +103,7 @@ export default function LegacyLayout(props: ParentProps) {
   const pickDirectory = useDirectoryPicker()
   const settings = useSettings()
   const server = useServer()
+  const global = useGlobal()
   const notification = useNotification()
   const permission = usePermission()
   const navigate = useNavigate()
@@ -1211,12 +1214,25 @@ export default function LegacyLayout(props: ParentProps) {
     setWorkspaceName(directory, next, projectId, branch)
   }
 
+  function stopPreviewForDirectory(directory: string) {
+    const conn = server.current
+    if (!conn) return
+    void stopWorkspacePreviewDevServer({
+      global,
+      layout,
+      server: ServerConnection.key(conn),
+      directory,
+    })
+  }
+
   function closeProject(directory: string) {
     const list = layout.projects.list()
     const key = pathKey(directory)
     const index = list.findIndex((x) => pathKey(x.worktree) === key)
     const active = pathKey(currentProject()?.worktree ?? "") === key
     if (index === -1) return
+
+    stopPreviewForDirectory(directory)
 
     if (!active) {
       layout.projects.close(directory)
@@ -1280,6 +1296,8 @@ export default function LegacyLayout(props: ParentProps) {
 
   const deleteWorkspace = async (root: string, directory: string, leaveDeletedWorkspace = false) => {
     if (directory === root) return
+
+    stopPreviewForDirectory(directory)
 
     const current = currentDir()
     const currentKey = pathKey(current)
