@@ -23,11 +23,14 @@ export const pathKey = (path: string) => {
   return trimmed as PathKey
 }
 
-/** True for `/`, `C:`, `D:\`, etc. — not real projects for the home catalogue. */
-export function isFilesystemRootWorktree(worktree: string) {
+/** True only for the filesystem root `/` project record (not drive roots or real paths). */
+export function isPosixRootWorktree(worktree: string) {
   const trimmed = worktree.trim()
-  if (!trimmed) return true
-  const key = pathKey(trimmed)
-  if (key === "/") return true
-  return /^[a-zA-Z]:\/?$/.test(key)
+  if (!trimmed) return false
+  return pathKey(trimmed) === "/"
+}
+
+/** @deprecated Prefer isPosixRootWorktree for catalogue filtering. */
+export function isFilesystemRootWorktree(worktree: string) {
+  return isPosixRootWorktree(worktree)
 }

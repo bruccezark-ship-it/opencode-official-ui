@@ -13,7 +13,6 @@ import { createPromptInputController } from "@/pages/session/composer"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { HomeComposerProjectCards } from "@/pages/home-project-cards"
-import { flushHomeWorkspaceRegistrations } from "@/pages/home-draft"
 import { syncProjectsFolderFromServer } from "@/pages/projects-folder-settings"
 
 export function HomeComposer() {
@@ -29,8 +28,9 @@ export function HomeComposer() {
 
   useComposerCommands()
 
+  // Re-read opencode.db project catalogue whenever home mounts.
   onMount(() => {
-    flushHomeWorkspaceRegistrations()
+    void serverSync().project.reload().catch(() => undefined)
   })
 
   let inputRef: HTMLDivElement | undefined

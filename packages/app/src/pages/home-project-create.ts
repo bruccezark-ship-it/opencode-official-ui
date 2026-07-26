@@ -1,7 +1,7 @@
 import { getFilename } from "@opencode-ai/core/util/path"
 import type { OpencodeClient, Project } from "@opencode-ai/sdk/v2/client"
 import type { LocalProject } from "@/context/layout"
-import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
+import { pathKey, isPosixRootWorktree } from "@/utils/path-key"
 
 /** Default relative path under $HOME for homepage new projects / GitHub clones. */
 export const DEFAULT_PROJECTS_FOLDER = "opencode-projects"
@@ -63,7 +63,8 @@ export function isDeletableHomeProjectPath(worktree: string, homedir: string, pr
 function isUsablePtyContext(worktree: string, homedir: string, projectsFolder?: string) {
   if (!worktree) return false
   if (pathKey(worktree) === pathKey(homedir)) return false
-  if (isFilesystemRootWorktree(worktree)) return false
+  if (isPosixRootWorktree(worktree)) return false
+  if (/^[A-Za-z]:[\\/]?$/.test(worktree.trim())) return false
   if (isHomeProjectsPath(worktree, homedir, projectsFolder)) return false
   return true
 }
@@ -484,6 +485,10 @@ export async function createHomeProjectDirectory(input: {
       directory: physical,
     })
   }
+
+  // Non-git folders are attached to the global `/` project and never appear in
+  // project.list(). Initialize git so OpenCode writes a real project row to opencode.db.
+  await client.project.initGit({ directory: physical }).catch(() => undefined)
 
   return physical
 }

@@ -429,6 +429,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    async reload() {
+      const data = await queryClient.fetchQuery(queryOptionsApi.projects())
+      setProjects(data)
+      return data
+    },
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },

@@ -55,7 +55,7 @@ import {
 } from "@/pages/layout/helpers"
 import { SessionTabAvatar } from "@/pages/layout/session-tab-avatar"
 import { sessionTitle } from "@/utils/session-title"
-import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
+import { pathKey, isPosixRootWorktree } from "@/utils/path-key"
 import { useGlobal } from "@/context/global"
 import { useCommand } from "@/context/command"
 import { Binary } from "@opencode-ai/core/util/binary"
@@ -287,7 +287,7 @@ export function NewHome() {
   const focusedSync = () => focusedServerCtx()?.sync ?? sync()
   const projects = createMemo(() => {
     const list = focusedServerCtx()?.projects.list() ?? layout.projects.list()
-    return list.filter((project) => !isFilesystemRootWorktree(project.worktree))
+    return list.filter((project) => !isPosixRootWorktree(project.worktree))
   })
   const recentlyClosed = createMemo(
     () => focusedServerCtx()?.projects.recentlyClosed() ?? layout.projects.recentlyClosed(),

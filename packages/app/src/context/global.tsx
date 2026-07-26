@@ -2,7 +2,7 @@ import { createSimpleContext } from "@opencode-ai/ui/context"
 import { createEffect, createMemo, createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createServerProjects, RECENTLY_CLOSED_DISPLAY_LIMIT, ServerConnection, useServer } from "./server"
-import { pathKey, isFilesystemRootWorktree } from "@/utils/path-key"
+import { pathKey, isPosixRootWorktree } from "@/utils/path-key"
 import { useServerHealth } from "@/utils/server-health"
 import { createServerSdkContext } from "./server-sdk"
 import { createServerSyncContext } from "./server-sync"
@@ -156,10 +156,9 @@ function createServerCtx(
   }
 
   /**
-   * Home / sidebar list = server project.list() minus records the user deleted
-   * from the catalogue (forget), plus any locally opened paths not yet in that list.
-   * Closing a project only affects "recently closed"; it does not hide catalogue rows.
-   * Filesystem roots (`/`, `C:\`, …) and the server "global" project are never shown.
+   * Home / sidebar list = server project.list() (opencode.db) minus records the user
+   * deleted from the catalogue (forget), plus any locally opened paths not yet listed.
+   * Only the `/` root project record is omitted; every other db project is shown.
    */
   const projectsList = createMemo(() => {
     const opened = projects.list()
@@ -169,7 +168,7 @@ function createServerCtx(
 
     for (const project of sync.data.project) {
       if (!project?.worktree) continue
-      if (project.id === "global" || isFilesystemRootWorktree(project.worktree)) continue
+      if (isPosixRootWorktree(project.worktree)) continue
       const key = pathKey(project.worktree)
       if (seen.has(key) || deleted.has(key)) continue
       seen.add(key)
@@ -179,7 +178,7 @@ function createServerCtx(
 
     for (const item of opened) {
       const key = pathKey(item.worktree)
-      if (seen.has(key) || deleted.has(key) || isFilesystemRootWorktree(item.worktree)) continue
+      if (seen.has(key) || deleted.has(key) || isPosixRootWorktree(item.worktree)) continue
       seen.add(key)
       entries.push(item)
     }

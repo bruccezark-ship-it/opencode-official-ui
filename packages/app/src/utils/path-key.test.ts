@@ -1,19 +1,20 @@
 import { describe, expect, test } from "bun:test"
-import { isFilesystemRootWorktree, pathKey } from "./path-key"
+import { isFilesystemRootWorktree, isPosixRootWorktree, pathKey } from "./path-key"
 
-describe("isFilesystemRootWorktree", () => {
-  test("detects posix and windows roots", () => {
-    expect(isFilesystemRootWorktree("/")).toBe(true)
-    expect(isFilesystemRootWorktree("")).toBe(true)
-    expect(isFilesystemRootWorktree("C:")).toBe(true)
-    expect(isFilesystemRootWorktree("C:\\")).toBe(true)
-    expect(isFilesystemRootWorktree("D:/")).toBe(true)
-    expect(isFilesystemRootWorktree("D:\\huagong")).toBe(false)
-    expect(isFilesystemRootWorktree("/home/ubuntu/app")).toBe(false)
+describe("isPosixRootWorktree", () => {
+  test("only excludes the / root project", () => {
+    expect(isPosixRootWorktree("/")).toBe(true)
+    expect(isPosixRootWorktree("")).toBe(false)
+    expect(isPosixRootWorktree("C:")).toBe(false)
+    expect(isPosixRootWorktree("C:\\")).toBe(false)
+    expect(isPosixRootWorktree("D:/")).toBe(false)
+    expect(isPosixRootWorktree("D:\\huagong")).toBe(false)
+    expect(isPosixRootWorktree("/home/ubuntu/app")).toBe(false)
   })
 
-  test("pathKey normalizes drive roots with trailing slash", () => {
+  test("pathKey keeps drive roots distinct from /", () => {
     expect(pathKey("C:\\")).toBe("C:/")
-    expect(isFilesystemRootWorktree(pathKey("C:\\"))).toBe(true)
+    expect(isPosixRootWorktree(pathKey("C:\\"))).toBe(false)
+    expect(isFilesystemRootWorktree("/")).toBe(true)
   })
 })
